@@ -7,6 +7,10 @@ import { z } from "zod";
 export const FEEDBACK_SOURCES = [
   "SURVEY",
   "USER_MANUAL",
+  "CUSTOMER_SUCCESS_REVIEW",
+  "SUPPORT_CASE",
+  "PRODUCT_FEEDBACK",
+  "CUSTOMER_INTERVIEW",
   "CRM_INTEGRATION",
   "SUPPORT_INTEGRATION",
   "COMMUNICATION_REPLY",
@@ -25,6 +29,8 @@ export const FEEDBACK_CATEGORIES = [
   "BUSINESS_OUTCOMES",
   "SECURITY_GOVERNANCE",
   "PRICING_COMMERCIAL",
+  "BILLING_EXPERIENCE",
+  "CUSTOMER_COMMUNICATION",
   "FEATURE_REQUEST",
   "OTHER",
 ] as const;
@@ -77,6 +83,9 @@ export const QUESTION_TYPES = [
   "MULTIPLE_CHOICE",
   "NUMERIC_SCALE",
   "RATING_SCALE",
+  "NPS_SCALE",
+  "CSAT_SCALE",
+  "CES_SCALE",
   "SHORT_TEXT",
   "LONG_TEXT",
 ] as const;
@@ -96,6 +105,7 @@ export const SURVEY_DELIVERY_STATUSES = [
   "OPENED",
   "RESPONDED",
   "EXPIRED",
+  "REVOKED",
   "FAILED",
 ] as const;
 export type SurveyDeliveryStatus = (typeof SURVEY_DELIVERY_STATUSES)[number];
@@ -131,6 +141,14 @@ export const EXPERIENCE_ISSUE_SEVERITIES = [
 ] as const;
 export type ExperienceIssueSeverity = (typeof EXPERIENCE_ISSUE_SEVERITIES)[number];
 
+export const EXPERIENCE_ISSUE_PRIORITIES = [
+  "LOW",
+  "MEDIUM",
+  "HIGH",
+  "URGENT",
+] as const;
+export type ExperienceIssuePriority = (typeof EXPERIENCE_ISSUE_PRIORITIES)[number];
+
 export const EXPERIENCE_ISSUE_STATUSES = [
   "OPEN",
   "TRIAGED",
@@ -138,6 +156,7 @@ export const EXPERIENCE_ISSUE_STATUSES = [
   "ACTION_PLANNED",
   "IN_PROGRESS",
   "RESOLVED",
+  "VERIFIED",
   "CLOSED",
   "WONT_FIX",
 ] as const;
@@ -160,6 +179,13 @@ export const ACTION_PLAN_STATUSES = [
 ] as const;
 export type ActionPlanStatus = (typeof ACTION_PLAN_STATUSES)[number];
 
+export const ACTION_PLAN_APPROVAL_STATUSES = [
+  "PENDING_APPROVAL",
+  "APPROVED",
+  "REJECTED",
+] as const;
+export type ActionPlanApprovalStatus = (typeof ACTION_PLAN_APPROVAL_STATUSES)[number];
+
 export const METRIC_TYPES = [
   "NPS",
   "CSAT",
@@ -172,6 +198,7 @@ export const EVALUATION_WINDOWS = [
   "LAST_30_DAYS",
   "LAST_90_DAYS",
   "ALL_TIME",
+  "CUSTOM",
 ] as const;
 export type EvaluationWindow = (typeof EVALUATION_WINDOWS)[number];
 
@@ -180,24 +207,25 @@ export type EvaluationWindow = (typeof EVALUATION_WINDOWS)[number];
 // ==========================================
 
 export const ALLOWED_FEEDBACK_TRANSITIONS: Record<FeedbackStatus, readonly FeedbackStatus[]> = {
-  RECEIVED: ["PROCESSING", "REVIEW_REQUIRED", "ACTION_REQUIRED", "DISMISSED"],
+  RECEIVED: ["PROCESSING", "REVIEW_REQUIRED", "ACTION_REQUIRED", "IN_PROGRESS", "DISMISSED"],
   PROCESSING: ["REVIEW_REQUIRED", "ACTION_REQUIRED", "IN_PROGRESS", "RESOLVED", "DISMISSED"],
   REVIEW_REQUIRED: ["ACTION_REQUIRED", "IN_PROGRESS", "RESOLVED", "DISMISSED"],
   ACTION_REQUIRED: ["IN_PROGRESS", "RESOLVED", "DISMISSED"],
   IN_PROGRESS: ["RESOLVED", "CLOSED", "DISMISSED"],
-  RESOLVED: ["CLOSED", "IN_PROGRESS"],
-  CLOSED: ["IN_PROGRESS"],
+  RESOLVED: ["CLOSED", "IN_PROGRESS", "REVIEW_REQUIRED"],
+  CLOSED: ["IN_PROGRESS", "REVIEW_REQUIRED"],
   DISMISSED: ["RECEIVED"],
 };
 
 export const ALLOWED_ISSUE_TRANSITIONS: Record<ExperienceIssueStatus, readonly ExperienceIssueStatus[]> = {
-  OPEN: ["TRIAGED", "INVESTIGATING", "WONT_FIX"],
-  TRIAGED: ["INVESTIGATING", "ACTION_PLANNED", "WONT_FIX"],
+  OPEN: ["TRIAGED", "INVESTIGATING", "ACTION_PLANNED", "WONT_FIX"],
+  TRIAGED: ["INVESTIGATING", "ACTION_PLANNED", "IN_PROGRESS", "WONT_FIX"],
   INVESTIGATING: ["ACTION_PLANNED", "IN_PROGRESS", "RESOLVED", "WONT_FIX"],
-  ACTION_PLANNED: ["IN_PROGRESS", "RESOLVED", "WONT_FIX"],
-  IN_PROGRESS: ["RESOLVED", "INVESTIGATING"],
-  RESOLVED: ["CLOSED", "IN_PROGRESS"],
-  CLOSED: ["IN_PROGRESS"],
+  ACTION_PLANNED: ["IN_PROGRESS", "RESOLVED", "INVESTIGATING", "WONT_FIX"],
+  IN_PROGRESS: ["RESOLVED", "INVESTIGATING", "ACTION_PLANNED"],
+  RESOLVED: ["VERIFIED", "CLOSED", "IN_PROGRESS", "OPEN"],
+  VERIFIED: ["CLOSED", "OPEN", "IN_PROGRESS"],
+  CLOSED: ["OPEN", "IN_PROGRESS"],
   WONT_FIX: ["OPEN"],
 };
 
@@ -209,6 +237,7 @@ export const SurveyQuestionSchema = z.object({
   id: z.string().min(1),
   text: z.string().min(1),
   questionType: z.enum(QUESTION_TYPES),
+  orderIndex: z.number().int().min(0).optional(),
   scaleMin: z.number().optional(),
   scaleMax: z.number().optional(),
   options: z.array(z.string()).optional(),
@@ -225,11 +254,18 @@ export const CreateFeedbackRecordSchema = z.object({
   feedbackType: z.enum(FEEDBACK_TYPES).default("UNSOLICITED_FEEDBACK").optional(),
   rawText: z.string().min(1),
   redactedText: z.string().optional(),
+  sentiment: z.enum(SENTIMENT_VALUES).optional(),
+  rating: z.number().min(0).max(10).optional(),
   submissionTimestamp: z.string().datetime().optional(),
+  assignedOwnerId: z.string().optional(),
+  relatedProduct: z.string().optional(),
+  relatedService: z.string().optional(),
   relatedWorkflowId: z.string().optional(),
   relatedIntegrationId: z.string().optional(),
   relatedJourneyStage: z.string().optional(),
   relatedObjectiveId: z.string().optional(),
+  relatedContractId: z.string().optional(),
+  relatedRenewalId: z.string().optional(),
   relatedIncidentId: z.string().optional(),
   relatedExecutionId: z.string().optional(),
   sourceSystem: z.string().default("flowforge").optional(),
@@ -243,6 +279,7 @@ export type CreateFeedbackRecordInput = z.infer<typeof CreateFeedbackRecordSchem
 export const UpdateFeedbackStatusSchema = z.object({
   status: z.enum(FEEDBACK_STATUSES),
   category: z.enum(FEEDBACK_CATEGORIES).optional(),
+  assignedOwnerId: z.string().optional(),
 });
 export type UpdateFeedbackStatusInput = z.infer<typeof UpdateFeedbackStatusSchema>;
 
@@ -300,9 +337,16 @@ export const DeliverSurveySchema = z.object({
   channel: z.enum(SURVEY_DELIVERY_CHANNELS).default("EMAIL"),
   recipientEmail: z.string().email().optional(),
   expirationDays: z.number().int().min(1).max(90).default(14),
+  allowMultipleResponses: z.boolean().default(false),
+  overrideCooldown: z.boolean().default(false),
   idempotencyKey: z.string().optional(),
 });
 export type DeliverSurveyInput = z.infer<typeof DeliverSurveySchema>;
+
+export const RevokeSurveyDeliverySchema = z.object({
+  reason: z.string().min(2).default("Administratively revoked"),
+});
+export type RevokeSurveyDeliveryInput = z.infer<typeof RevokeSurveyDeliverySchema>;
 
 // Survey Response Schemas
 export const SubmitSurveyResponseSchema = z.object({
@@ -316,9 +360,9 @@ export const SubmitSurveyResponseSchema = z.object({
 export type SubmitSurveyResponseInput = z.infer<typeof SubmitSurveyResponseSchema>;
 
 export const PublicSurveyResponseSchema = z.object({
-  token: z.string().min(1),
+  token: z.string().min(16),
   primaryScore: z.number().min(0).max(10).optional(),
-  freeTextFeedback: z.string().optional(),
+  freeTextFeedback: z.string().max(5000).optional(),
   answersJson: z.record(z.any()).default({}),
 });
 export type PublicSurveyResponseInput = z.infer<typeof PublicSurveyResponseSchema>;
@@ -339,6 +383,7 @@ export const ClassifyFeedbackSchema = z.object({
   sentiment: z.enum(SENTIMENT_VALUES).default("NEUTRAL"),
   classificationMethod: z.enum(CLASSIFICATION_METHODS).default("DETERMINISTIC_RULE"),
   confidenceScore: z.number().min(0).max(1).optional(),
+  useAi: z.boolean().optional(),
 });
 export type ClassifyFeedbackInput = z.infer<typeof ClassifyFeedbackSchema>;
 
@@ -358,12 +403,18 @@ export const CreateExperienceIssueSchema = z.object({
   description: z.string().min(5),
   category: z.enum(FEEDBACK_CATEGORIES).default("PRODUCT_USABILITY"),
   severity: z.enum(EXPERIENCE_ISSUE_SEVERITIES).default("MEDIUM"),
+  priority: z.enum(EXPERIENCE_ISSUE_PRIORITIES).default("MEDIUM"),
   ownerUserId: z.string().optional(),
   targetDate: z.string().datetime().optional(),
   relatedIncidentId: z.string().optional(),
+  relatedWorkflowId: z.string().optional(),
+  relatedIntegrationId: z.string().optional(),
+  affectedAccountIds: z.array(z.string().uuid()).optional(),
+  affectedSegments: z.array(z.string()).optional(),
   feedbackIds: z.array(z.string().uuid()).optional(),
   rootCauseStatus: z.enum(ROOT_CAUSE_STATUSES).default("HYPOTHESIS"),
   rootCauseDetails: z.string().optional(),
+  preventDuplicates: z.boolean().default(true),
 });
 export type CreateExperienceIssueInput = z.infer<typeof CreateExperienceIssueSchema>;
 
@@ -372,6 +423,7 @@ export const UpdateExperienceIssueSchema = z.object({
   description: z.string().min(5).optional(),
   category: z.enum(FEEDBACK_CATEGORIES).optional(),
   severity: z.enum(EXPERIENCE_ISSUE_SEVERITIES).optional(),
+  priority: z.enum(EXPERIENCE_ISSUE_PRIORITIES).optional(),
   status: z.enum(EXPERIENCE_ISSUE_STATUSES).optional(),
   ownerUserId: z.string().optional(),
   targetDate: z.string().datetime().optional(),
@@ -380,6 +432,7 @@ export const UpdateExperienceIssueSchema = z.object({
   resolutionSummary: z.string().optional(),
   resolutionEvidence: z.record(z.any()).optional(),
   closeReason: z.string().optional(),
+  reopenReason: z.string().optional(),
 });
 export type UpdateExperienceIssueInput = z.infer<typeof UpdateExperienceIssueSchema>;
 
@@ -389,15 +442,27 @@ export const LinkFeedbackToIssueSchema = z.object({
 export type LinkFeedbackToIssueInput = z.infer<typeof LinkFeedbackToIssueSchema>;
 
 // Action Plan Schemas
+export const ActionMilestoneSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(2),
+  dueDate: z.string().optional(),
+  completed: z.boolean().default(false),
+  completedAt: z.string().optional(),
+});
+export type ActionMilestone = z.infer<typeof ActionMilestoneSchema>;
+
 export const CreateActionPlanSchema = z.object({
   issueId: z.string().uuid(),
   title: z.string().min(3),
   description: z.string().min(5),
+  priority: z.enum(EXPERIENCE_ISSUE_PRIORITIES).default("MEDIUM"),
   ownerUserId: z.string().optional(),
   dueDate: z.string().datetime().optional(),
   expectedOutcome: z.string().optional(),
   successMeasure: z.string().optional(),
+  milestones: z.array(ActionMilestoneSchema).default([]),
   materializeTask: z.boolean().default(true),
+  idempotencyKey: z.string().optional(),
 });
 export type CreateActionPlanInput = z.infer<typeof CreateActionPlanSchema>;
 
@@ -405,11 +470,34 @@ export const UpdateActionPlanSchema = z.object({
   status: z.enum(ACTION_PLAN_STATUSES).optional(),
   title: z.string().min(3).optional(),
   description: z.string().optional(),
+  priority: z.enum(EXPERIENCE_ISSUE_PRIORITIES).optional(),
   ownerUserId: z.string().optional(),
   dueDate: z.string().datetime().optional(),
+  milestones: z.array(ActionMilestoneSchema).optional(),
   completionEvidence: z.record(z.any()).optional(),
 });
 export type UpdateActionPlanInput = z.infer<typeof UpdateActionPlanSchema>;
+
+export const ApproveActionPlanSchema = z.object({
+  approvalStatus: z.enum(["APPROVED", "REJECTED"]),
+  notes: z.string().optional(),
+});
+export type ApproveActionPlanInput = z.infer<typeof ApproveActionPlanSchema>;
+
+export const VerifyActionOutcomeSchema = z.object({
+  metricType: z.enum(METRIC_TYPES).default("NPS"),
+  windowDays: z.number().int().min(7).max(90).default(30),
+  verificationNotes: z.string().optional(),
+});
+export type VerifyActionOutcomeInput = z.infer<typeof VerifyActionOutcomeSchema>;
+
+// AI Analysis Schema
+export const AiExperienceAnalysisSchema = z.object({
+  customerAccountId: z.string().uuid().optional(),
+  analysisType: z.enum(["THEME_SUMMARY", "METRIC_EXPLANATION", "ROOT_CAUSE_SUGGESTION", "ACTION_PROPOSAL"]).default("THEME_SUMMARY"),
+  windowDays: z.number().int().min(7).max(180).default(30),
+});
+export type AiExperienceAnalysisInput = z.infer<typeof AiExperienceAnalysisSchema>;
 
 // Query & Filter Schemas
 export const FeedbackFilterSchema = z.object({
@@ -418,6 +506,12 @@ export const FeedbackFilterSchema = z.object({
   category: z.enum(FEEDBACK_CATEGORIES).optional(),
   status: z.enum(FEEDBACK_STATUSES).optional(),
   sentiment: z.enum(SENTIMENT_VALUES).optional(),
+  themeName: z.string().optional(),
+  assignedOwnerId: z.string().optional(),
+  dateFrom: z.string().optional(),
+  dateTo: z.string().optional(),
+  sortBy: z.enum(["submissionTimestamp", "status", "category", "createdAt"]).default("submissionTimestamp"),
+  sortOrder: z.enum(["asc", "desc"]).default("desc"),
   search: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
   offset: z.coerce.number().int().min(0).default(0),
@@ -428,5 +522,8 @@ export const ExperienceMetricQuerySchema = z.object({
   metricType: z.enum(METRIC_TYPES).default("NPS"),
   evaluationWindow: z.enum(EVALUATION_WINDOWS).default("LAST_30_DAYS"),
   customerAccountId: z.string().uuid().optional(),
+  startDate: z.string().optional(),
+  endDate: z.string().optional(),
+  comparePrevious: z.coerce.boolean().default(false),
 });
 export type ExperienceMetricQuery = z.infer<typeof ExperienceMetricQuerySchema>;

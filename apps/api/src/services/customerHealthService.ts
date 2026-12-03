@@ -2,6 +2,7 @@ import { prisma } from "@flowforge/database";
 import { HttpError } from "./dataIntelligenceErrors.js";
 import { ConfigureHealthModelInput, CustomerHealthStatus } from "@flowforge/shared";
 import { customerAdoptionService } from "./customerAdoptionService.js";
+import { customerExperienceMetricsService } from "./customerExperienceMetricsService.js";
 
 export class CustomerHealthService {
   /**
@@ -173,6 +174,45 @@ export class CustomerHealthService {
     }
     dimensionScores["Support Burden"] = supportScore;
 
+    // 5. Evaluate Validated Customer Experience Signals (NPS / CSAT) without degrading on INSUFFICIENT_DATA
+    const [npsEval, csatEval] = await Promise.all([
+      customerExperienceMetricsService.evaluateMetrics(
+        workspaceId,
+        { metricType: "NPS", evaluationWindow: "LAST_90_DAYS", customerAccountId: account.id, comparePrevious: false },
+        { skipAuditPersist: true }
+      ),
+      customerExperienceMetricsService.evaluateMetrics(
+        workspaceId,
+        { metricType: "CSAT", evaluationWindow: "LAST_90_DAYS", customerAccountId: account.id, comparePrevious: false },
+        { skipAuditPersist: true }
+      ),
+    ]);
+
+    let hasValidExperienceSignal = false;
+    let experienceSignalScore = 0;
+    const validScores: number[] = [];
+
+    if (npsEval.status === "VALID" && npsEval.score !== null) {
+      // Map NPS (-100..+100) to 0..100
+      const normalizedNps = Math.round((npsEval.score + 100) / 2);
+      validScores.push(normalizedNps);
+      influentialFactors.push(
+        `Validated NPS score (${npsEval.score}, ${npsEval.sampleCount} samples) factored into customer experience health.`
+      );
+    }
+    if (csatEval.status === "VALID" && csatEval.score !== null) {
+      validScores.push(csatEval.score);
+      influentialFactors.push(
+        `Validated CSAT satisfaction rate (${csatEval.score}%, ${csatEval.sampleCount} samples) factored into customer experience health.`
+      );
+    }
+
+    if (validScores.length > 0) {
+      hasValidExperienceSignal = true;
+      experienceSignalScore = Math.round(validScores.reduce((a, b) => a + b, 0) / validScores.length);
+      dimensionScores["Customer Experience"] = experienceSignalScore;
+    }
+
     // Calculate weighted total score
     let weightedSum = 0;
     let totalWeight = 0;
@@ -180,6 +220,11 @@ export class CustomerHealthService {
       const score = dimensionScores[d.name] ?? 70;
       weightedSum += score * d.weight;
       totalWeight += d.weight;
+    }
+    if (hasValidExperienceSignal) {
+      const cxWeight = 0.15;
+      weightedSum += experienceSignalScore * cxWeight;
+      totalWeight += cxWeight;
     }
 
     const overallScore = totalWeight > 0 ? Math.round(weightedSum / totalWeight) : 75;

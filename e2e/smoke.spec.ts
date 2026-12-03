@@ -1887,4 +1887,162 @@ test.describe("FlowForge Automation SaaS — Browser Smoke Suite", () => {
     await expect(page.locator("text=Schedule Executive Business Review")).not.toBeVisible();
   });
 
+
+  test("53. Phase 28 Customer Experience Intelligence, Voice of Customer, Surveys & Closed-Loop Console", async ({
+    page,
+  }) => {
+    // 1. Login
+    await loginAsDemo(page);
+
+    // 2. Navigate to Customer Experience Console
+    await page.goto("/customer-experience");
+    await page.waitForLoadState("networkidle");
+
+    // 3. Verify Header and Badges
+    await expect(page.locator("text=Customer Experience Intelligence & VoC").first()).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("text=Phase 28").first()).toBeVisible();
+    await expect(page.locator("text=VoC & Closed Loop").first()).toBeVisible();
+
+    // 4. Verify 6 KPI Cards
+    await expect(page.locator("text=Total Feedback").first()).toBeVisible();
+    await expect(page.locator("text=Net Promoter (NPS)").first()).toBeVisible();
+    await expect(page.locator("text=Satisfaction (CSAT)").first()).toBeVisible();
+    await expect(page.locator("text=Effort Score (CES)").first()).toBeVisible();
+    await expect(page.locator("text=Active Themes").first()).toBeVisible();
+    await expect(page.locator("text=Open Issues").first()).toBeVisible();
+
+    // 5. Test Tab: Overview & Analytics
+    const overviewTab = page.getByRole("button", { name: /Overview & Analytics/i });
+    await expect(overviewTab).toBeVisible();
+    await overviewTab.click();
+    await expect(page.locator("text=Net Promoter Score (NPS) Evaluation").first()).toBeVisible();
+    await expect(page.locator("text=Customer Satisfaction (CSAT) Evaluation").first()).toBeVisible();
+
+    // 6. Test Tab: Feedback Inbox
+    const feedbackTab = page.getByRole("button", { name: /Feedback Inbox/i });
+    await expect(feedbackTab).toBeVisible();
+    await feedbackTab.click();
+    await expect(page.locator("text=Feedback ID").first()).toBeVisible();
+    await expect(page.locator("text=Account & Contact").first()).toBeVisible();
+
+    // 7. Test Tab: Surveys & Responses
+    const surveysTab = page.getByRole("button", { name: /Surveys & Responses/i });
+    await expect(surveysTab).toBeVisible();
+    await surveysTab.click();
+    await expect(page.locator("text=Survey Blueprints").first()).toBeVisible();
+
+    // 8. Test Tab: VoC Themes
+    const themesTab = page.getByRole("button", { name: /VoC Themes/i });
+    await expect(themesTab).toBeVisible();
+    await themesTab.click();
+    await expect(page.locator("text=Taxonomy & Extracted Themes").first()).toBeVisible();
+    await expect(page.locator("text=Human Classification Review Queue").first()).toBeVisible();
+
+    // 9. Test Tab: Experience Issues
+    const issuesTab = page.getByRole("button", { name: /Experience Issues/i });
+    await expect(issuesTab).toBeVisible();
+    await issuesTab.click();
+    await expect(page.locator("text=Experience Issues & Root Cause Tracking").first()).toBeVisible();
+
+    // 10. Test Tab: Closed-Loop Actions
+    const actionsTab = page.getByRole("button", { name: /Closed-Loop Actions/i });
+    await expect(actionsTab).toBeVisible();
+    await actionsTab.click();
+    await expect(page.locator("text=Closed-Loop Action Plans").first()).toBeVisible();
+
+    // 11. Test Tab: Account Experience 360
+    const account360Tab = page.getByRole("button", { name: /Account Experience 360/i });
+    await expect(account360Tab).toBeVisible();
+    await account360Tab.click();
+    await expect(page.locator("text=Account Experience 360 Deep-Dive").first()).toBeVisible();
+
+    // 12. Test Modals: Log Feedback Modal
+    await page.getByRole("button", { name: "Log Feedback" }).first().click();
+    await expect(page.locator("text=Log Customer Feedback").first()).toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.locator("text=Log Customer Feedback")).not.toBeVisible();
+
+    // Test Modals: New Survey Modal
+    await page.getByRole("button", { name: "New Survey" }).first().click();
+    await expect(page.locator("text=Define Customer Survey Blueprint").first()).toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.locator("text=Define Customer Survey Blueprint")).not.toBeVisible();
+
+    // Test Modals: Deliver Survey Modal
+    await page.getByRole("button", { name: "Deliver Survey" }).first().click();
+    await expect(page.locator("text=Deliver Governed Survey Invitation").first()).toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.locator("text=Deliver Governed Survey Invitation")).not.toBeVisible();
+
+    // Test Modals: Report Issue Modal
+    await page.getByRole("button", { name: "Report Issue" }).first().click();
+    await expect(page.locator("text=Report Systemic Experience Issue").first()).toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.locator("text=Report Systemic Experience Issue")).not.toBeVisible();
+  });
+
+  test("54. Phase 28 End-to-End Survey Token Submission, PII Redaction & AI Synthesis Flow", async ({ page }) => {
+    await loginAsDemo(page);
+
+    // 1. Ensure a customer account exists for delivery & feedback via Customers API
+    const token = await page.evaluate(() => localStorage.getItem("flowforge_token"));
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+
+    const accResp = await page.request.post("http://127.0.0.1:4000/api/v1/customers", {
+      headers,
+      data: {
+        name: "E2E Experience Corp",
+        slug: `e2e-exp-${Date.now()}`,
+        tier: "ENTERPRISE",
+        lifecycleState: "ACTIVE",
+      },
+    });
+    const accountId = (await accResp.json()).data.id;
+
+    // 2. Visit /customer-experience and create a survey blueprint through UI modal
+    await page.goto("/customer-experience");
+    await page.waitForLoadState("networkidle");
+
+    await page.getByRole("button", { name: "New Survey" }).first().click();
+    await page.getByRole("button", { name: /Create Blueprint & Publish V1/i }).click();
+    await expect(page.locator("text=Survey blueprint created with immutable Version 1.")).toBeVisible({ timeout: 10000 });
+
+    // 3. Deliver Survey via API to inspect one-time public URL & verify public UI route end-to-end
+    const surveysResp = await page.request.get("http://127.0.0.1:4000/api/v1/customer-surveys", { headers });
+    const surveyId = (await surveysResp.json()).data[0].id;
+
+    const deliverResp = await page.request.post("http://127.0.0.1:4000/api/v1/customer-surveys/deliver", {
+      headers,
+      data: {
+        surveyDefinitionId: surveyId,
+        customerAccountId: accountId,
+        channel: "MANUAL_LINK",
+      },
+    });
+    expect(deliverResp.status()).toBe(201);
+    const surveyToken = (await deliverResp.json()).data.token;
+
+    // 4. Open public tokenized survey page and submit real score + comment
+    await page.goto(`/surveys/respond/${surveyToken}`);
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("text=FlowForge Customer Experience Survey")).toBeVisible({ timeout: 10000 });
+    await page.getByRole("button", { name: "9", exact: true }).click();
+    await page.locator("textarea").first().fill("Smooth experience! Contact admin@e2e.com for follow up.");
+    await page.getByRole("button", { name: "Submit Response" }).click();
+    await expect(page.locator("text=Thank you for your feedback!")).toBeVisible({ timeout: 10000 });
+
+    // 5. Revisit single-use token URL and verify it blocks duplicate submission
+    await page.goto(`/surveys/respond/${surveyToken}`);
+    await expect(page.locator("text=Survey Unavailable")).toBeVisible({ timeout: 10000 });
+
+    // 6. Verify PII-redacted feedback appears in Feedback Inbox & run AI synthesis proposal
+    await page.goto("/customer-experience");
+    await page.waitForLoadState("networkidle");
+    await page.getByRole("button", { name: "Generate AI Experience Summary" }).click();
+    await expect(page.locator("text=PROPOSAL (HUMAN REVIEW REQUIRED)")).toBeVisible({ timeout: 10000 });
+
+    await page.getByRole("button", { name: /Feedback Inbox/i }).click();
+    await expect(page.locator("text=[REDACTED_EMAIL]").first()).toBeVisible({ timeout: 10000 });
+  });
+
 });

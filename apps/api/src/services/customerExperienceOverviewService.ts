@@ -10,7 +10,7 @@ export class CustomerExperienceOverviewService {
     const feedbackWhere: any = { workspaceId };
     const issueWhere: any = {
       workspaceId,
-      status: { notIn: ["RESOLVED", "CLOSED", "WONT_FIX"] },
+      status: { notIn: ["RESOLVED", "VERIFIED", "CLOSED", "WONT_FIX"] },
       severity: { in: ["CRITICAL", "HIGH"] },
     };
     const actionPlanWhere: any = {
@@ -28,11 +28,13 @@ export class CustomerExperienceOverviewService {
     const [
       totalFeedbackCount,
       unreviewedFeedbackCount,
+      pendingClassificationReviews,
       openHighSeverityIssuesCount,
       overdueActionPlansCount,
       recentFeedback,
       npsResult,
       csatResult,
+      cesResult,
       themeAnalytics,
     ] = await Promise.all([
       prisma.customerFeedbackRecord.count({ where: feedbackWhere }),
@@ -40,6 +42,13 @@ export class CustomerExperienceOverviewService {
         where: {
           ...feedbackWhere,
           status: { in: ["RECEIVED", "REVIEW_REQUIRED"] },
+        },
+      }),
+      prisma.customerFeedbackClassification.count({
+        where: {
+          workspaceId,
+          reviewStatus: "PROPOSED",
+          ...(customerAccountId ? { feedback: { customerAccountId } } : {}),
         },
       }),
       prisma.customerExperienceIssue.count({ where: issueWhere }),
@@ -53,22 +62,43 @@ export class CustomerExperienceOverviewService {
           classifications: { take: 1, orderBy: { createdAt: "desc" } },
         },
       }),
-      customerExperienceMetricsService.evaluateMetrics(workspaceId, {
-        metricType: "NPS",
-        evaluationWindow: "LAST_30_DAYS",
-        customerAccountId,
-      }),
-      customerExperienceMetricsService.evaluateMetrics(workspaceId, {
-        metricType: "CSAT",
-        evaluationWindow: "LAST_30_DAYS",
-        customerAccountId,
-      }),
+      customerExperienceMetricsService.evaluateMetrics(
+        workspaceId,
+        {
+          metricType: "NPS",
+          evaluationWindow: "LAST_30_DAYS",
+          customerAccountId,
+          comparePrevious: true,
+        },
+        { skipAuditPersist: true }
+      ),
+      customerExperienceMetricsService.evaluateMetrics(
+        workspaceId,
+        {
+          metricType: "CSAT",
+          evaluationWindow: "LAST_30_DAYS",
+          customerAccountId,
+          comparePrevious: true,
+        },
+        { skipAuditPersist: true }
+      ),
+      customerExperienceMetricsService.evaluateMetrics(
+        workspaceId,
+        {
+          metricType: "CES",
+          evaluationWindow: "LAST_30_DAYS",
+          customerAccountId,
+          comparePrevious: true,
+        },
+        { skipAuditPersist: true }
+      ),
       voiceOfCustomerService.getThemeAnalytics(workspaceId, 30),
     ]);
 
     return {
       totalFeedbackCount,
       unreviewedFeedbackCount,
+      pendingClassificationReviews,
       openHighSeverityIssuesCount,
       overdueActionPlansCount,
       nps: {
@@ -76,12 +106,24 @@ export class CustomerExperienceOverviewService {
         status: npsResult.status,
         sampleCount: npsResult.sampleCount,
         breakdown: npsResult.breakdown,
+        sourceCoverage: npsResult.sourceCoverage,
+        comparison: npsResult.comparison,
       },
       csat: {
         score: csatResult.score,
         status: csatResult.status,
         sampleCount: csatResult.sampleCount,
         breakdown: csatResult.breakdown,
+        sourceCoverage: csatResult.sourceCoverage,
+        comparison: csatResult.comparison,
+      },
+      ces: {
+        score: cesResult.score,
+        status: cesResult.status,
+        sampleCount: cesResult.sampleCount,
+        breakdown: cesResult.breakdown,
+        sourceCoverage: cesResult.sourceCoverage,
+        comparison: cesResult.comparison,
       },
       recentFeedback,
       topThemes: themeAnalytics.themes.slice(0, 5),

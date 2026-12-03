@@ -276,6 +276,10 @@ export class CustomerRegistryService {
       activeTasks,
       recentEvents,
       recentApprovals,
+      recentFeedback,
+      metricHistory,
+      openExperienceIssues,
+      recentSurveys,
     ] = await Promise.all([
       // Active Journeys
       prisma.customerJourneyInstance.findMany({
@@ -332,9 +336,69 @@ export class CustomerRegistryService {
           template: { select: { name: true, category: true } },
         },
       }),
+
+      // Phase 28: Recent Customer Feedback (redacted text for 360)
+      prisma.customerFeedbackRecord.findMany({
+        where: { workspaceId, customerAccountId: account.id },
+        orderBy: { submissionTimestamp: "desc" },
+        take: 10,
+        select: {
+          id: true,
+          feedbackNumber: true,
+          source: true,
+          category: true,
+          feedbackType: true,
+          redactedText: true,
+          sentiment: true,
+          rating: true,
+          status: true,
+          submissionTimestamp: true,
+          classifications: {
+            take: 2,
+            orderBy: { createdAt: "desc" },
+            select: { id: true, themeName: true, sentiment: true, reviewStatus: true },
+          },
+        },
+      }),
+
+      // Phase 28: Experience Metric Evaluations History
+      prisma.customerExperienceMetricEvaluation.findMany({
+        where: { workspaceId, customerAccountId: account.id },
+        orderBy: { evaluatedAt: "desc" },
+        take: 15,
+      }),
+
+      // Phase 28: Open Experience Issues
+      prisma.customerExperienceIssue.findMany({
+        where: {
+          workspaceId,
+          customerAccountId: account.id,
+          status: { notIn: ["CLOSED", "WONT_FIX"] },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+        include: {
+          actionPlans: {
+            where: { status: { in: ["PLANNED", "IN_PROGRESS"] } },
+          },
+        },
+      }),
+
+      // Phase 28: Recent Survey Participation
+      prisma.customerSurveyResponse.findMany({
+        where: { workspaceId, customerAccountId: account.id },
+        orderBy: { submittedAt: "desc" },
+        take: 10,
+        select: {
+          id: true,
+          primaryScore: true,
+          scoreClassification: true,
+          submittedAt: true,
+          surveyDefinition: { select: { id: true, name: true, slug: true, surveyType: true } },
+        },
+      }),
     ]);
 
-    // Data Provenance Summary
     const provenanceSummary = {
       externalSystemsLinked: account.externalIdentities.map((ei) => ({
         system: ei.externalSystem,
@@ -345,9 +409,28 @@ export class CustomerRegistryService {
       dataFreshness: {
         lastActivityAt: account.lastActivityAt || account.updatedAt,
         lastHealthEvaluatedAt: account.lastHealthEvaluatedAt,
+        lastFeedbackReceivedAt: recentFeedback[0]?.submissionTimestamp || null,
       },
       dataClassification: account.dataClassification,
     };
+
+    const topThemeCounts = new Map<string, number>();
+    for (const fb of recentFeedback) {
+      for (const c of fb.classifications || []) {
+        topThemeCounts.set(c.themeName, (topThemeCounts.get(c.themeName) || 0) + 1);
+      }
+    }
+    const topThemes = Array.from(topThemeCounts.entries())
+      .map(([themeName, count]) => ({ themeName, count }))
+      .sort((a, b) => b.count - a.count);
+
+    const outstandingActionPlans = openExperienceIssues.flatMap((issue) =>
+      (issue.actionPlans || []).map((ap) => ({
+        ...ap,
+        issueNumber: issue.issueNumber,
+        issueTitle: issue.title,
+      }))
+    );
 
     return {
       account,
@@ -363,6 +446,16 @@ export class CustomerRegistryService {
       activeTasks,
       recentEvents,
       recentApprovals,
+      customerExperience: {
+        recentFeedback,
+        npsHistory: metricHistory.filter((m) => m.metricType === "NPS"),
+        csatHistory: metricHistory.filter((m) => m.metricType === "CSAT"),
+        cesHistory: metricHistory.filter((m) => m.metricType === "CES"),
+        topThemes,
+        openIssues: openExperienceIssues,
+        outstandingActionPlans,
+        recentSurveys,
+      },
       provenanceSummary,
     };
   }

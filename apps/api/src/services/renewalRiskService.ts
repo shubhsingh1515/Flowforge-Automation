@@ -41,6 +41,17 @@ export class RenewalRiskService {
             journeys: {
               where: { status: "BLOCKED" },
             },
+            experienceIssues: {
+              where: {
+                status: { notIn: ["RESOLVED", "VERIFIED", "CLOSED", "WONT_FIX"] },
+                severity: { in: ["HIGH", "CRITICAL"] },
+              },
+            },
+            experienceMetricEvaluations: {
+              where: { metricType: "NPS", status: "VALID" },
+              orderBy: { evaluatedAt: "desc" },
+              take: 1,
+            },
           },
         },
       },
@@ -61,7 +72,8 @@ export class RenewalRiskService {
       account.healthStatus !== "INSUFFICIENT_DATA" ||
       account.healthScore !== null ||
       account.riskAssessments.length > 0 ||
-      account.tasks.length > 0
+      account.tasks.length > 0 ||
+      account.experienceIssues.length > 0
     );
 
     if (!hasSufficientData) {
@@ -201,6 +213,34 @@ export class RenewalRiskService {
       });
     }
 
+    // Signal 7: Unresolved High/Critical Customer Experience Issues (Phase 28)
+    if (account.experienceIssues && account.experienceIssues.length > 0) {
+      const expImpact = Math.min(25, account.experienceIssues.length * 12);
+      totalScore += expImpact;
+      signals.push({
+        signalName: "UNRESOLVED_EXPERIENCE_ISSUES",
+        value: account.experienceIssues.length,
+        impact: expImpact,
+        description: `${account.experienceIssues.length} unresolved HIGH/CRITICAL experience issue(s) (${account.experienceIssues[0].issueNumber}: ${account.experienceIssues[0].title}).`,
+        sourceRef: `CustomerExperienceIssue:${account.experienceIssues[0].id}`,
+        timestamp: account.experienceIssues[0].createdAt.toISOString(),
+      });
+    }
+
+    // Signal 8: Validated Negative NPS Sentiment (Phase 28)
+    const latestNps = account.experienceMetricEvaluations?.[0];
+    if (latestNps && latestNps.score !== null && latestNps.score < 0 && latestNps.sampleCount >= 5) {
+      totalScore += 15;
+      signals.push({
+        signalName: "NEGATIVE_VALIDATED_NPS",
+        value: latestNps.score,
+        impact: 15,
+        description: `Validated account NPS is negative (${latestNps.score}, n=${latestNps.sampleCount}).`,
+        sourceRef: `CustomerExperienceMetricEvaluation:${latestNps.id}`,
+        timestamp: latestNps.evaluatedAt.toISOString(),
+      });
+    }
+
     // Normalized Score and Level Determination
     const finalScore = Math.min(100, Math.max(0, totalScore));
     let riskLevel: RenewalRiskLevel = "LOW";
@@ -237,6 +277,7 @@ export class RenewalRiskService {
           openRisksCount: account.riskAssessments.length,
           overdueTasksCount: overdueTasks.length,
           blockedJourneysCount: account.journeys.length,
+          openExperienceIssuesCount: account.experienceIssues?.length || 0,
         },
         isLatest: true,
       },

@@ -537,12 +537,12 @@ export default function CustomerOperationsPage() {
                     </p>
                   </div>
 
-                                    {/* Customer Experience & VoC (Phase 28) */}
+                  {/* Customer Experience & VoC (Phase 28) */}
                   <div className="p-5 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm space-y-3">
                     <div className="flex items-center justify-between">
                       <h3 className="font-semibold text-gray-900 dark:text-white text-sm flex items-center gap-2">
                         <HeartHandshake className="w-4 h-4 text-indigo-500" />
-                        Customer Experience & VoC (Phase 28)
+                        Customer Experience &amp; VoC (Phase 28)
                       </h3>
                       <a
                         href="/customer-experience"
@@ -551,20 +551,48 @@ export default function CustomerOperationsPage() {
                         VoC Console <ArrowRight className="w-3 h-3" />
                       </a>
                     </div>
-                    <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                       <div className="p-2.5 rounded-lg bg-gray-50 dark:bg-gray-900/40 border border-gray-100 dark:border-gray-800">
-                        <span className="text-[11px] text-gray-400 uppercase font-semibold">Feedback Records</span>
+                        <span className="text-[11px] text-gray-400 uppercase font-semibold">Recent Feedback</span>
                         <div className="text-base font-bold text-gray-900 dark:text-white mt-0.5">
-                          {accountFeedbackData?.data?.records?.length ?? 0}
+                          {profile?.customerExperience?.recentFeedback?.length ?? accountFeedbackData?.data?.records?.length ?? 0}
                         </div>
                       </div>
                       <div className="p-2.5 rounded-lg bg-gray-50 dark:bg-gray-900/40 border border-gray-100 dark:border-gray-800">
                         <span className="text-[11px] text-gray-400 uppercase font-semibold">Open Experience Issues</span>
                         <div className="text-base font-bold text-gray-900 dark:text-white mt-0.5">
-                          {accountIssuesData?.data?.filter((i: any) => i.status !== "CLOSED" && i.status !== "VERIFIED_RESOLVED")?.length ?? 0}
+                          {profile?.customerExperience?.openIssues?.length ??
+                            accountIssuesData?.data?.filter((i: any) => !["RESOLVED", "VERIFIED", "CLOSED", "WONT_FIX"].includes(i.status))?.length ??
+                            0}
+                        </div>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-gray-50 dark:bg-gray-900/40 border border-gray-100 dark:border-gray-800">
+                        <span className="text-[11px] text-gray-400 uppercase font-semibold">Corrective Actions</span>
+                        <div className="text-base font-bold text-gray-900 dark:text-white mt-0.5">
+                          {profile?.customerExperience?.outstandingActionPlans?.length ?? 0}
+                        </div>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-gray-50 dark:bg-gray-900/40 border border-gray-100 dark:border-gray-800">
+                        <span className="text-[11px] text-gray-400 uppercase font-semibold">Latest NPS</span>
+                        <div className="text-base font-bold text-gray-900 dark:text-white mt-0.5">
+                          {profile?.customerExperience?.npsHistory?.[0]?.status === "VALID"
+                            ? profile.customerExperience.npsHistory[0].score
+                            : "N/A (<5)"}
                         </div>
                       </div>
                     </div>
+                    {profile?.customerExperience?.topThemes?.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {profile.customerExperience.topThemes.map((t: any) => (
+                          <span
+                            key={t.themeName}
+                            className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 font-medium"
+                          >
+                            {t.themeName} ({t.count})
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   {/* Strategic Account Planning & Business Objectives (Phase 27) */}

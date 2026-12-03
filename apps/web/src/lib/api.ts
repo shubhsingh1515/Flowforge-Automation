@@ -1440,14 +1440,19 @@ export const api = {
 
   // Phase 28: Enterprise Customer Experience Intelligence & Voice of Customer
   customerExperience: {
-    // Overview
+    // Overview & AI / Data Products
     getOverview: (customerAccountId?: string) =>
       request<{ data: any }>(`/customer-experience/overview${customerAccountId ? "?customerAccountId=" + customerAccountId : ""}`),
+    analyzeWithAi: (body: { customerAccountId?: string; analysisType?: string; windowDays?: number }) =>
+      request<{ data: any }>("/customer-experience/ai/analyze", { method: "POST", body: JSON.stringify(body || {}) }),
+    syncDataProduct: () =>
+      request<{ data: any }>("/customer-experience/data-products/sync", { method: "POST" }),
 
     // Feedback
     listFeedback: (params?: any) => {
-      const q = new URLSearchParams(params as any).toString();
-      return request<{ data: { total: number; records: any[] } }>(`/customer-feedback${q ? "?" + q : ""}`);
+      const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+      const q = new URLSearchParams(clean as any).toString();
+      return request<{ data: { total: number; page: number; totalPages: number; records: any[] } }>(`/customer-feedback${q ? "?" + q : ""}`);
     },
     getFeedback: (id: string) =>
       request<{ data: any }>(`/customer-feedback/${id}`),
@@ -1462,7 +1467,7 @@ export const api = {
     classifyFeedback: (id: string, body?: any) =>
       request<{ data: any }>(`/customer-feedback/${id}/classify`, { method: "POST", body: JSON.stringify(body || {}) }),
 
-    // Surveys
+    // Surveys & Deliveries
     listSurveys: () =>
       request<{ data: any[] }>("/customer-surveys"),
     getSurvey: (id: string) =>
@@ -1477,20 +1482,38 @@ export const api = {
       request<{ data: any }>(`/customer-surveys/${id}/versions/${versionNumber}/publish`, { method: "POST" }),
     deliverSurvey: (body: any) =>
       request<{ data: any }>("/customer-surveys/deliver", { method: "POST", body: JSON.stringify(body) }),
+    listDeliveries: (params?: any) => {
+      const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+      const q = new URLSearchParams(clean as any).toString();
+      return request<{ data: any[] }>(`/customer-surveys/deliveries${q ? "?" + q : ""}`);
+    },
+    revokeDelivery: (deliveryId: string, reason: string) =>
+      request<{ data: any }>(`/customer-surveys/deliveries/${deliveryId}/revoke`, { method: "POST", body: JSON.stringify({ reason }) }),
+    getPublicSurveyByToken: (token: string) =>
+      request<{ data: any }>(`/customer-surveys/public/${encodeURIComponent(token)}`),
+    submitPublicResponse: (body: any) =>
+      request<{ data: any }>("/customer-surveys/public/respond", { method: "POST", body: JSON.stringify(body) }),
     submitSurveyResponse: (id: string, body: any) =>
       request<{ data: any }>(`/customer-surveys/${id}/responses`, { method: "POST", body: JSON.stringify(body) }),
     listSurveyResponses: (params?: any) => {
-      const q = new URLSearchParams(params as any).toString();
+      const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+      const q = new URLSearchParams(clean as any).toString();
       return request<{ data: any[] }>(`/customer-surveys/responses${q ? "?" + q : ""}`);
     },
 
     // Metrics
     evaluateMetrics: (params: any) => {
-      const q = new URLSearchParams(params as any).toString();
+      const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+      const q = new URLSearchParams(clean as any).toString();
       return request<{ data: any }>(`/customer-experience/metrics/evaluate${q ? "?" + q : ""}`);
     },
-    getMetricHistory: (metricType?: string) =>
-      request<{ data: any[] }>(`/customer-experience/metrics/history${metricType ? "?metricType=" + metricType : ""}`),
+    getMetricHistory: (metricType?: string, customerAccountId?: string) => {
+      const clean = Object.fromEntries(
+        Object.entries({ metricType, customerAccountId }).filter(([, v]) => v !== undefined && v !== "")
+      );
+      const q = new URLSearchParams(clean as any).toString();
+      return request<{ data: any[] }>(`/customer-experience/metrics/history${q ? "?" + q : ""}`);
+    },
 
     // Themes
     listThemes: () =>
@@ -1503,8 +1526,11 @@ export const api = {
       request<{ data: any }>(`/customer-experience/classifications/${id}/review`, { method: "POST", body: JSON.stringify(body) }),
 
     // Experience Issues & Action Plans
+    checkDuplicateIssues: (body: { title: string; category?: string; customerAccountId?: string }) =>
+      request<{ data: any[] }>("/customer-experience/issues/check-duplicates", { method: "POST", body: JSON.stringify(body) }),
     listIssues: (params?: any) => {
-      const q = new URLSearchParams(params as any).toString();
+      const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+      const q = new URLSearchParams(clean as any).toString();
       return request<{ data: any[] }>(`/customer-experience/issues${q ? "?" + q : ""}`);
     },
     getIssue: (id: string) =>
@@ -1519,5 +1545,9 @@ export const api = {
       request<{ data: any }>(`/customer-experience/issues/${issueId}/actions`, { method: "POST", body: JSON.stringify(body) }),
     updateActionPlan: (actionPlanId: string, body: any) =>
       request<{ data: any }>(`/customer-experience/actions/${actionPlanId}`, { method: "PATCH", body: JSON.stringify(body) }),
+    approveActionPlan: (actionPlanId: string, body: { approvalStatus: "APPROVED" | "REJECTED"; notes?: string }) =>
+      request<{ data: any }>(`/customer-experience/actions/${actionPlanId}/approve`, { method: "POST", body: JSON.stringify(body) }),
+    verifyActionOutcome: (actionPlanId: string, body: { metricType?: string; windowDays?: number; verificationNotes?: string }) =>
+      request<{ data: any }>(`/customer-experience/actions/${actionPlanId}/verify-outcome`, { method: "POST", body: JSON.stringify(body) }),
   },
 };

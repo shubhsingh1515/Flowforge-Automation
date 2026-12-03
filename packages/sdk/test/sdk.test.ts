@@ -1943,6 +1943,16 @@ describe("FlowForge TypeScript SDK Client Suite", () => {
       materializeTask: true,
     });
     expect(action.data.materializedTaskId).toBe("tsk-99");
+
+    // 7. New Governance, Token Revocation, AI & Data Product methods
+    await client.customerExperience.surveys.listDeliveries({ customerAccountId: "acc-1" });
+    await client.customerExperience.surveys.revokeDelivery("del-1", "Wrong recipient");
+    await client.customerExperience.surveys.getPublicByToken("pub_tok_123");
+    await client.customerExperience.issues.checkDuplicates({ title: "SSO Documentation gaps", category: "DOCUMENTATION" });
+    await client.customerExperience.issues.approveActionPlan("act-1", { approvalStatus: "APPROVED" });
+    await client.customerExperience.issues.verifyActionOutcome("act-1", { metricType: "NPS", windowDays: 30 });
+    await client.customerExperience.overview.analyzeWithAi({ analysisType: "THEME_SUMMARY" });
+    await client.customerExperience.overview.syncDataProduct();
   });
 
 });

@@ -79,6 +79,37 @@ export class ExecutiveReviewService {
         })
       : [];
 
+    // Phase 28: Customer Experience themes & open issues snapshot
+    const [openExperienceIssues, recentAccountFeedback, latestExperienceMetrics] = await Promise.all([
+      prisma.customerExperienceIssue.findMany({
+        where: {
+          workspaceId,
+          customerAccountId,
+          status: { notIn: ["CLOSED", "WONT_FIX"] },
+        },
+        select: { id: true, issueNumber: true, title: true, severity: true, status: true },
+        take: 5,
+      }),
+      prisma.customerFeedbackRecord.findMany({
+        where: { workspaceId, customerAccountId },
+        orderBy: { submissionTimestamp: "desc" },
+        take: 10,
+        include: { classifications: { take: 2 } },
+      }),
+      prisma.customerExperienceMetricEvaluation.findMany({
+        where: { workspaceId, customerAccountId },
+        orderBy: { evaluatedAt: "desc" },
+        take: 5,
+      }),
+    ]);
+
+    const themeFreq = new Map<string, number>();
+    for (const fb of recentAccountFeedback) {
+      for (const c of fb.classifications || []) {
+        themeFreq.set(c.themeName, (themeFreq.get(c.themeName) || 0) + 1);
+      }
+    }
+
     return {
       generatedAt: new Date().toISOString(),
       reviewPeriod,
@@ -104,6 +135,20 @@ export class ExecutiveReviewService {
         active: activeObjectives,
         atRisk: atRiskObjectives,
         openBlockersCount: openBlockers.length,
+      },
+      customerExperience: {
+        openIssuesCount: openExperienceIssues.length,
+        openIssues: openExperienceIssues,
+        topThemes: Array.from(themeFreq.entries())
+          .map(([themeName, count]) => ({ themeName, count }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 5),
+        recentMetrics: latestExperienceMetrics.map((m) => ({
+          metricType: m.metricType,
+          status: m.status,
+          score: m.score,
+          sampleCount: m.sampleCount,
+        })),
       },
       priorOpenCommitmentsCount: openCommitments.length,
     };

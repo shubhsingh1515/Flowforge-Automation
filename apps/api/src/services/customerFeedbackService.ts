@@ -9,10 +9,11 @@ import {
   FeedbackStatus,
 } from "@flowforge/shared";
 import { auditLogService } from "./auditLog.js";
+import { customerExperienceEventService } from "./customerExperienceEventService.js";
 
 export class CustomerFeedbackService {
   /**
-   * Generates a sequential feedback number for the workspace.
+   * Generates a unique sequential feedback number for the workspace.
    */
   private async generateFeedbackNumber(workspaceId: string): Promise<string> {
     const count = await prisma.customerFeedbackRecord.count({ where: { workspaceId } });
@@ -20,14 +21,20 @@ export class CustomerFeedbackService {
   }
 
   /**
-   * Redacts basic PII/secrets from raw feedback text.
+   * Redacts basic PII and secrets from raw feedback text cleanly.
    */
-  private redactFeedback(text: string): string {
-    return text
-      .replace(/[\w.-]+@[\w.-]+\.\w+/g, "[EMAIL]")
-      .replace(/\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/g, "[PHONE]")
-      .replace(/\b(bearer\s+[a-zA-Z0-9_\-.]+)\b/gi, "[SECRET]")
-      .replace(/\b(sk_[a-zA-Z0-9_\-]+)\b/g, "[API_KEY]");
+  public redactFeedback(text: string): { redactedText: string; hasPii: boolean } {
+    const redacted = text
+      .replace(/[\w.-]+@[\w.-]+\.\w+/g, "[REDACTED_EMAIL]")
+      .replace(/\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/g, "[REDACTED_PHONE]")
+      .replace(/\b(?:\d{4}[-\s]?){3}\d{4}\b/g, "[REDACTED_CARD]")
+      .replace(/\b\d{3}-\d{2}-\d{4}\b/g, "[REDACTED_SSN]")
+      .replace(/\b(bearer\s+[a-zA-Z0-9_\-.]+)\b/gi, "[REDACTED_SECRET]")
+      .replace(/\b(sk_[a-zA-Z0-9_\-]+)\b/g, "[REDACTED_API_KEY]");
+    return {
+      redactedText: redacted,
+      hasPii: redacted !== text,
+    };
   }
 
   /**
@@ -61,6 +68,10 @@ export class CustomerFeedbackService {
             idempotencyKey: input.idempotencyKey,
           },
         },
+        include: {
+          customerAccount: { select: { id: true, name: true, slug: true, tier: true } },
+          contact: { select: { id: true, name: true, email: true, role: true } },
+        },
       });
       if (existing) {
         return existing;
@@ -68,7 +79,7 @@ export class CustomerFeedbackService {
     }
 
     const feedbackNumber = await this.generateFeedbackNumber(workspaceId);
-    const redactedText = input.redactedText || this.redactFeedback(input.rawText);
+    const { redactedText, hasPii } = this.redactFeedback(input.rawText);
 
     const feedback = await prisma.customerFeedbackRecord.create({
       data: {
@@ -77,31 +88,34 @@ export class CustomerFeedbackService {
         contactId: input.contactId,
         feedbackNumber,
         source: input.source,
-        category: input.category,
-        feedbackType: input.feedbackType,
+        category: input.category || "PRODUCT_USABILITY",
+        feedbackType: input.feedbackType || "UNSOLICITED_FEEDBACK",
         rawText: input.rawText,
-        redactedText,
+        redactedText: input.redactedText || redactedText,
+        sentiment: input.sentiment || null,
+        rating: input.rating ?? null,
         submissionTimestamp: input.submissionTimestamp ? new Date(input.submissionTimestamp) : new Date(),
+        assignedOwnerId: input.assignedOwnerId || actorUserId || null,
+        relatedProduct: input.relatedProduct,
+        relatedService: input.relatedService,
         relatedWorkflowId: input.relatedWorkflowId,
         relatedIntegrationId: input.relatedIntegrationId,
         relatedJourneyStage: input.relatedJourneyStage,
         relatedObjectiveId: input.relatedObjectiveId,
+        relatedContractId: input.relatedContractId,
+        relatedRenewalId: input.relatedRenewalId,
         relatedIncidentId: input.relatedIncidentId,
         relatedExecutionId: input.relatedExecutionId,
         sourceSystem: input.sourceSystem || "flowforge",
         externalRecordId: input.externalRecordId,
         idempotencyKey: input.idempotencyKey,
-        consentContext: input.consentContext || {},
+        consentContext: { ...(input.consentContext || {}), hasPiiRedacted: hasPii },
         dataClassification: input.dataClassification || "INTERNAL",
         status: "RECEIVED",
       },
       include: {
-        customerAccount: {
-          select: { id: true, name: true, slug: true, tier: true },
-        },
-        contact: {
-          select: { id: true, name: true, email: true, role: true },
-        },
+        customerAccount: { select: { id: true, name: true, slug: true, tier: true } },
+        contact: { select: { id: true, name: true, email: true, role: true } },
       },
     });
 
@@ -111,43 +125,87 @@ export class CustomerFeedbackService {
       action: "CUSTOMER_FEEDBACK_RECORDED",
       entityType: "CustomerFeedbackRecord",
       entityId: feedback.id,
-      metadata: { description: `Customer feedback ${feedback.feedbackNumber} recorded for ${account.name}` },
+      metadata: {
+        feedbackNumber: feedback.feedbackNumber,
+        source: feedback.source,
+        category: feedback.category,
+        hasPiiRedacted: hasPii,
+      },
     });
+
+    await customerExperienceEventService.publishEvent(
+      workspaceId,
+      "FeedbackReceived",
+      {
+        feedbackId: feedback.id,
+        feedbackNumber: feedback.feedbackNumber,
+        customerAccountId: feedback.customerAccountId,
+        source: feedback.source,
+        category: feedback.category,
+        sentiment: feedback.sentiment,
+        rating: feedback.rating,
+      },
+      {
+        idempotencyKey: `cx_fb_${feedback.id}`,
+        subject: `CustomerAccount:${feedback.customerAccountId}`,
+      }
+    );
 
     return feedback;
   }
 
   /**
-   * Lists customer feedback records with filtering and pagination.
+   * Lists customer feedback records with filtering, sorting, and pagination.
    */
-  public async listFeedback(workspaceId: string, filters: FeedbackFilter) {
+  public async listFeedback(workspaceId: string, filters: Partial<FeedbackFilter> = {}) {
+    const limit = filters.limit || 50;
+    const offset = filters.offset || 0;
+    const sortBy = filters.sortBy || "submissionTimestamp";
+    const sortOrder = filters.sortOrder || "desc";
+
     const where: any = { workspaceId };
 
     if (filters.customerAccountId) where.customerAccountId = filters.customerAccountId;
     if (filters.source) where.source = filters.source;
     if (filters.category) where.category = filters.category;
     if (filters.status) where.status = filters.status;
+    if (filters.assignedOwnerId) where.assignedOwnerId = filters.assignedOwnerId;
+
+    if (filters.dateFrom || filters.dateTo) {
+      where.submissionTimestamp = {};
+      if (filters.dateFrom) where.submissionTimestamp.gte = new Date(filters.dateFrom);
+      if (filters.dateTo) where.submissionTimestamp.lte = new Date(filters.dateTo);
+    }
 
     if (filters.sentiment) {
+      where.OR = [
+        { sentiment: filters.sentiment },
+        { classifications: { some: { sentiment: filters.sentiment } } },
+      ];
+    }
+
+    if (filters.themeName) {
       where.classifications = {
-        some: { sentiment: filters.sentiment },
+        some: { themeName: { equals: filters.themeName, mode: "insensitive" } },
       };
     }
 
     if (filters.search) {
-      where.OR = [
+      const searchCond = [
         { feedbackNumber: { contains: filters.search, mode: "insensitive" } },
-        { rawText: { contains: filters.search, mode: "insensitive" } },
+        { redactedText: { contains: filters.search, mode: "insensitive" } },
+        { customerAccount: { name: { contains: filters.search, mode: "insensitive" } } },
       ];
+      where.AND = [...(where.AND || []), { OR: searchCond }];
     }
 
     const [total, records] = await Promise.all([
       prisma.customerFeedbackRecord.count({ where }),
       prisma.customerFeedbackRecord.findMany({
         where,
-        take: filters.limit || 50,
-        skip: filters.offset || 0,
-        orderBy: { submissionTimestamp: "desc" },
+        take: limit,
+        skip: offset,
+        orderBy: { [sortBy]: sortOrder },
         include: {
           customerAccount: {
             select: { id: true, name: true, slug: true, tier: true, healthStatus: true },
@@ -157,7 +215,8 @@ export class CustomerFeedbackService {
           },
           classifications: {
             orderBy: { createdAt: "desc" },
-            take: 1,
+            take: 3,
+            include: { theme: { select: { id: true, name: true, slug: true } } },
           },
           issueLinks: {
             include: {
@@ -170,11 +229,18 @@ export class CustomerFeedbackService {
       }),
     ]);
 
-    return { total, records };
+    return {
+      total,
+      limit,
+      offset,
+      page: Math.floor(offset / limit) + 1,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      records,
+    };
   }
 
   /**
-   * Retrieves single feedback record.
+   * Retrieves single feedback record scoped strictly to workspace.
    */
   public async getFeedback(workspaceId: string, id: string) {
     const record = await prisma.customerFeedbackRecord.findFirst({
@@ -222,6 +288,7 @@ export class CustomerFeedbackService {
       data: {
         status: input.status,
         ...(input.category ? { category: input.category } : {}),
+        ...(input.assignedOwnerId !== undefined ? { assignedOwnerId: input.assignedOwnerId } : {}),
       },
       include: {
         customerAccount: true,
@@ -235,7 +302,11 @@ export class CustomerFeedbackService {
       action: "CUSTOMER_FEEDBACK_STATUS_UPDATED",
       entityType: "CustomerFeedbackRecord",
       entityId: id,
-      metadata: { description: `Feedback ${record.feedbackNumber} transitioned from ${record.status} to ${input.status}` },
+      metadata: {
+        feedbackNumber: record.feedbackNumber,
+        fromStatus: record.status,
+        toStatus: input.status,
+      },
     });
 
     return updated;
@@ -272,7 +343,7 @@ export class CustomerFeedbackService {
       action: "CUSTOMER_FEEDBACK_RESOLVED",
       entityType: "CustomerFeedbackRecord",
       entityId: id,
-      metadata: { description: `Feedback ${record.feedbackNumber} resolved with verified evidence.` },
+      metadata: { feedbackNumber: record.feedbackNumber },
     });
 
     return updated;
@@ -306,7 +377,10 @@ export class CustomerFeedbackService {
       action: "CUSTOMER_FEEDBACK_DUPLICATE_LINKED",
       entityType: "CustomerFeedbackRecord",
       entityId: id,
-      metadata: { description: `Feedback ${current.feedbackNumber} marked as duplicate of ${targetMaster.feedbackNumber}` },
+      metadata: {
+        feedbackNumber: current.feedbackNumber,
+        duplicateOfFeedbackNumber: targetMaster.feedbackNumber,
+      },
     });
 
     return updated;

@@ -11,18 +11,13 @@ import {
 } from "@flowforge/shared";
 import { customerFeedbackService } from "./customerFeedbackService.js";
 import { auditLogService } from "./auditLog.js";
+import { customerExperienceEventService } from "./customerExperienceEventService.js";
 
 export class CustomerSurveyService {
-  /**
-   * Hashes a secure token for lookup.
-   */
   private hashToken(token: string): string {
     return crypto.createHash("sha256").update(token).digest("hex");
   }
 
-  /**
-   * Classifies primary score into categorical sentiment/score classification.
-   */
   private classifyScore(surveyType: string, score?: number): string | null {
     if (score === undefined || score === null) return null;
 
@@ -47,8 +42,16 @@ export class CustomerSurveyService {
     return "COMPLETED";
   }
 
+  private mapScoreToSentiment(surveyType: string, score?: number): "POSITIVE" | "NEUTRAL" | "NEGATIVE" | undefined {
+    if (score === undefined || score === null) return undefined;
+    if (surveyType === "NPS") return score >= 9 ? "POSITIVE" : score >= 7 ? "NEUTRAL" : "NEGATIVE";
+    if (surveyType === "CSAT") return score >= 4 ? "POSITIVE" : score === 3 ? "NEUTRAL" : "NEGATIVE";
+    if (surveyType === "CES") return score >= 5 ? "POSITIVE" : score === 4 ? "NEUTRAL" : "NEGATIVE";
+    return undefined;
+  }
+
   /**
-   * Creates a survey definition and publishes Version 1.
+   * Creates a survey definition and publishes immutable Version 1.
    */
   public async createDefinition(workspaceId: string, input: CreateSurveyDefinitionInput, actorUserId?: string) {
     const existing = await prisma.customerSurveyDefinition.findFirst({
@@ -57,6 +60,11 @@ export class CustomerSurveyService {
     if (existing) {
       throw new HttpError(409, `Survey definition with slug '${input.slug}' already exists.`);
     }
+
+    const orderedQuestions = input.initialQuestions.map((q, idx) => ({
+      ...q,
+      orderIndex: q.orderIndex ?? idx,
+    }));
 
     const definition = await prisma.customerSurveyDefinition.create({
       data: {
@@ -80,12 +88,13 @@ export class CustomerSurveyService {
             title: input.title,
             introText: input.introText,
             thankYouText: input.thankYouText,
-            questionsJson: input.initialQuestions as any,
+            questionsJson: orderedQuestions as any,
           },
         },
       },
       include: {
         versions: true,
+        _count: { select: { deliveries: true, responses: true } },
       },
     });
 
@@ -95,15 +104,19 @@ export class CustomerSurveyService {
       action: "SURVEY_DEFINITION_CREATED",
       entityType: "CustomerSurveyDefinition",
       entityId: definition.id,
-      metadata: { description: `Survey '${definition.name}' (${definition.surveyType}) created and published v1.` },
+      metadata: { surveySlug: definition.slug, surveyType: definition.surveyType, versionNumber: 1 },
+    });
+
+    await customerExperienceEventService.publishEvent(workspaceId, "SurveyPublished", {
+      surveyDefinitionId: definition.id,
+      surveySlug: definition.slug,
+      surveyType: definition.surveyType,
+      versionNumber: 1,
     });
 
     return definition;
   }
 
-  /**
-   * Lists survey definitions for workspace.
-   */
   public async listDefinitions(workspaceId: string) {
     return prisma.customerSurveyDefinition.findMany({
       where: { workspaceId },
@@ -111,7 +124,6 @@ export class CustomerSurveyService {
       include: {
         versions: {
           orderBy: { versionNumber: "desc" },
-          take: 1,
         },
         _count: {
           select: {
@@ -123,9 +135,6 @@ export class CustomerSurveyService {
     });
   }
 
-  /**
-   * Retrieves a survey definition by ID or slug.
-   */
   public async getDefinition(workspaceId: string, idOrSlug: string) {
     const survey = await prisma.customerSurveyDefinition.findFirst({
       where: {
@@ -149,9 +158,6 @@ export class CustomerSurveyService {
     return survey;
   }
 
-  /**
-   * Updates definition metadata (without altering published versions).
-   */
   public async updateDefinition(workspaceId: string, id: string, input: UpdateSurveyDefinitionInput, actorUserId?: string) {
     const survey = await this.getDefinition(workspaceId, id);
 
@@ -176,14 +182,14 @@ export class CustomerSurveyService {
       action: "SURVEY_DEFINITION_UPDATED",
       entityType: "CustomerSurveyDefinition",
       entityId: survey.id,
-      metadata: { description: `Survey '${survey.name}' updated.` },
+      metadata: { surveySlug: survey.slug, status: updated.status },
     });
 
     return updated;
   }
 
   /**
-   * Creates an immutable new survey version.
+   * Creates an immutable new survey version. Existing published versions are never mutated.
    */
   public async createVersion(
     workspaceId: string,
@@ -192,7 +198,13 @@ export class CustomerSurveyService {
     input: CreateSurveyVersionInput
   ) {
     const survey = await this.getDefinition(workspaceId, definitionId);
-    const nextVersionNumber = survey.currentVersionNumber + 1;
+    const maxVersion = survey.versions.reduce((max, v) => Math.max(max, v.versionNumber), survey.currentVersionNumber);
+    const nextVersionNumber = maxVersion + 1;
+
+    const orderedQuestions = input.questionsJson.map((q, idx) => ({
+      ...q,
+      orderIndex: q.orderIndex ?? idx,
+    }));
 
     const version = await prisma.customerSurveyVersion.create({
       data: {
@@ -205,7 +217,7 @@ export class CustomerSurveyService {
         title: input.title,
         introText: input.introText,
         thankYouText: input.thankYouText,
-        questionsJson: input.questionsJson as any,
+        questionsJson: orderedQuestions as any,
       },
     });
 
@@ -213,6 +225,13 @@ export class CustomerSurveyService {
       await prisma.customerSurveyDefinition.update({
         where: { id: survey.id },
         data: { currentVersionNumber: nextVersionNumber, status: "ACTIVE" },
+      });
+
+      await customerExperienceEventService.publishEvent(workspaceId, "SurveyPublished", {
+        surveyDefinitionId: survey.id,
+        surveySlug: survey.slug,
+        surveyType: survey.surveyType,
+        versionNumber: nextVersionNumber,
       });
     }
 
@@ -222,14 +241,14 @@ export class CustomerSurveyService {
       action: "SURVEY_VERSION_CREATED",
       entityType: "CustomerSurveyVersion",
       entityId: version.id,
-      metadata: { description: `Survey '${survey.name}' created version ${nextVersionNumber} (published: ${input.publishImmediately}).` },
+      metadata: { surveySlug: survey.slug, versionNumber: nextVersionNumber, isPublished: input.publishImmediately },
     });
 
     return version;
   }
 
   /**
-   * Publishes an existing survey version immutably.
+   * Publishes an existing draft survey version immutably. Rejects re-publishing an already published version.
    */
   public async publishVersion(workspaceId: string, definitionId: string, versionNumber: number, userId: string) {
     const survey = await this.getDefinition(workspaceId, definitionId);
@@ -245,6 +264,13 @@ export class CustomerSurveyService {
 
     if (!version) {
       throw new HttpError(404, `Survey version ${versionNumber} not found for survey '${survey.name}'.`);
+    }
+
+    if (version.isPublished) {
+      throw new HttpError(
+        409,
+        `Survey version ${versionNumber} is already published and immutable. Create a new version to make changes.`
+      );
     }
 
     const updatedVersion = await prisma.customerSurveyVersion.update({
@@ -270,17 +296,23 @@ export class CustomerSurveyService {
       action: "SURVEY_VERSION_PUBLISHED",
       entityType: "CustomerSurveyVersion",
       entityId: version.id,
-      metadata: { description: `Survey '${survey.name}' published version ${versionNumber}.` },
+      metadata: { surveySlug: survey.slug, versionNumber },
+    });
+
+    await customerExperienceEventService.publishEvent(workspaceId, "SurveyPublished", {
+      surveyDefinitionId: survey.id,
+      surveySlug: survey.slug,
+      surveyType: survey.surveyType,
+      versionNumber,
     });
 
     return updatedVersion;
   }
 
   /**
-   * Delivers a survey to an account / contact, enforcing consent and cooldown rules.
+   * Delivers a survey to an account / contact, enforcing consent and cooldown policies.
    */
   public async deliverSurvey(workspaceId: string, input: DeliverSurveyInput, actorUserId?: string) {
-    // 1. Verify account
     const account = await prisma.customerAccount.findFirst({
       where: { id: input.customerAccountId, workspaceId },
     });
@@ -288,10 +320,14 @@ export class CustomerSurveyService {
       throw new HttpError(404, `Customer account '${input.customerAccountId}' not found.`);
     }
 
-    // 2. Verify survey definition and active published version
+    const accountConsent = (account.consentMetadata as Record<string, any>) || {};
+    if (accountConsent.surveyOptOut === true || accountConsent.doNotContact === true) {
+      throw new HttpError(403, `Cannot send survey: Customer account '${account.name}' has opted out of surveys.`);
+    }
+
     const survey = await this.getDefinition(workspaceId, input.surveyDefinitionId);
     if (survey.status !== "ACTIVE") {
-      throw new HttpError(400, `Survey '${survey.name}' is not currently active.`);
+      throw new HttpError(400, `Survey '${survey.name}' is not currently ACTIVE.`);
     }
 
     const latestPublishedVersion = await prisma.customerSurveyVersion.findFirst({
@@ -305,7 +341,6 @@ export class CustomerSurveyService {
       throw new HttpError(400, `Survey '${survey.name}' does not have an active published version.`);
     }
 
-    // 3. Verify Contact & Consent Safeguard
     let recipientEmail = input.recipientEmail;
     if (input.contactId) {
       const contact = await prisma.customerContact.findFirst({
@@ -318,34 +353,34 @@ export class CustomerSurveyService {
       if (contact.consentStatus === "OPTED_OUT") {
         throw new HttpError(
           403,
-          `Cannot send survey: Contact '${contact.email}' has explicitly opted out of communications.`
+          `Cannot send survey: Contact has explicitly opted out of communications.`
         );
       }
       recipientEmail = contact.email;
 
-      // 4. Cooldown Enforcement: check if survey sent within cooldown period
-      const cooldownDate = new Date();
-      cooldownDate.setDate(cooldownDate.getDate() - survey.cooldownDays);
+      if (!input.overrideCooldown) {
+        const cooldownDate = new Date();
+        cooldownDate.setDate(cooldownDate.getDate() - survey.cooldownDays);
 
-      const recentDelivery = await prisma.customerSurveyDelivery.findFirst({
-        where: {
-          workspaceId,
-          surveyDefinitionId: survey.id,
-          contactId: contact.id,
-          sentAt: { gte: cooldownDate },
-          status: { in: ["SENT", "DELIVERED", "OPENED", "RESPONDED"] },
-        },
-      });
+        const recentDelivery = await prisma.customerSurveyDelivery.findFirst({
+          where: {
+            workspaceId,
+            surveyDefinitionId: survey.id,
+            contactId: contact.id,
+            sentAt: { gte: cooldownDate },
+            status: { in: ["SENT", "DELIVERED", "OPENED", "RESPONDED"] },
+          },
+        });
 
-      if (recentDelivery) {
-        throw new HttpError(
-          429,
-          `Survey cooldown in effect: Contact was already surveyed on ${recentDelivery.sentAt.toISOString().slice(0, 10)}. Cooldown is ${survey.cooldownDays} days.`
-        );
+        if (recentDelivery) {
+          throw new HttpError(
+            429,
+            `Survey cooldown in effect: Contact was already surveyed on ${recentDelivery.sentAt.toISOString().slice(0, 10)}. Cooldown is ${survey.cooldownDays} days.`
+          );
+        }
       }
     }
 
-    // 5. Idempotency Check
     if (input.idempotencyKey) {
       const existing = await prisma.customerSurveyDelivery.findUnique({
         where: {
@@ -353,6 +388,18 @@ export class CustomerSurveyService {
             workspaceId,
             idempotencyKey: input.idempotencyKey,
           },
+        },
+        select: {
+          id: true,
+          surveyDefinitionId: true,
+          surveyVersionId: true,
+          customerAccountId: true,
+          contactId: true,
+          channel: true,
+          status: true,
+          allowMultipleResponses: true,
+          expiresAt: true,
+          sentAt: true,
         },
       });
       if (existing) {
@@ -363,7 +410,6 @@ export class CustomerSurveyService {
       }
     }
 
-    // 6. Generate Opaque Secure Token
     const rawToken = crypto.randomBytes(32).toString("hex");
     const secureTokenHash = this.hashToken(rawToken);
 
@@ -381,6 +427,7 @@ export class CustomerSurveyService {
         recipientEmail,
         status: "SENT",
         secureTokenHash,
+        allowMultipleResponses: input.allowMultipleResponses || false,
         idempotencyKey: input.idempotencyKey,
         expiresAt,
         sentAt: new Date(),
@@ -397,12 +444,158 @@ export class CustomerSurveyService {
       action: "SURVEY_DELIVERED",
       entityType: "CustomerSurveyDelivery",
       entityId: delivery.id,
-      metadata: { description: `Survey '${survey.name}' delivered to ${recipientEmail || account.name} (channel: ${input.channel}).` },
+      metadata: {
+        surveySlug: survey.slug,
+        customerAccountId: account.id,
+        channel: input.channel,
+        allowMultipleResponses: delivery.allowMultipleResponses,
+      },
     });
 
     return {
-      delivery,
-      token: rawToken, // Return once to caller for URL dispatch
+      delivery: {
+        id: delivery.id,
+        surveyDefinitionId: delivery.surveyDefinitionId,
+        surveyVersionId: delivery.surveyVersionId,
+        customerAccountId: delivery.customerAccountId,
+        contactId: delivery.contactId,
+        channel: delivery.channel,
+        status: delivery.status,
+        allowMultipleResponses: delivery.allowMultipleResponses,
+        expiresAt: delivery.expiresAt,
+        sentAt: delivery.sentAt,
+        customerAccount: delivery.customerAccount,
+        contact: delivery.contact,
+      },
+      token: rawToken, // Returned once to caller for URL dispatch
+    };
+  }
+
+  /**
+   * Lists survey delivery records without exposing token hashes.
+   */
+  public async listDeliveries(workspaceId: string, filters?: { surveyDefinitionId?: string; customerAccountId?: string }) {
+    const where: any = { workspaceId };
+    if (filters?.surveyDefinitionId) where.surveyDefinitionId = filters.surveyDefinitionId;
+    if (filters?.customerAccountId) where.customerAccountId = filters.customerAccountId;
+
+    return prisma.customerSurveyDelivery.findMany({
+      where,
+      orderBy: { sentAt: "desc" },
+      take: 100,
+      select: {
+        id: true,
+        surveyDefinitionId: true,
+        surveyVersionId: true,
+        customerAccountId: true,
+        contactId: true,
+        channel: true,
+        status: true,
+        allowMultipleResponses: true,
+        responseCount: true,
+        expiresAt: true,
+        sentAt: true,
+        respondedAt: true,
+        revokedAt: true,
+        revokeReason: true,
+        surveyDefinition: { select: { id: true, name: true, slug: true, surveyType: true } },
+        customerAccount: { select: { id: true, name: true } },
+        contact: { select: { id: true, name: true } },
+      },
+    });
+  }
+
+  /**
+   * Revokes a survey delivery token so it can no longer accept responses.
+   */
+  public async revokeDelivery(workspaceId: string, deliveryId: string, reason: string, actorUserId?: string) {
+    const delivery = await prisma.customerSurveyDelivery.findFirst({
+      where: { id: deliveryId, workspaceId },
+    });
+    if (!delivery) {
+      throw new HttpError(404, `Survey delivery '${deliveryId}' not found.`);
+    }
+
+    const updated = await prisma.customerSurveyDelivery.update({
+      where: { id: delivery.id },
+      data: {
+        status: "REVOKED",
+        revokedAt: new Date(),
+        revokedByUserId: actorUserId || "system",
+        revokeReason: reason,
+      },
+      select: {
+        id: true,
+        status: true,
+        revokedAt: true,
+        revokeReason: true,
+      },
+    });
+
+    await auditLogService.recordEvent({
+      workspaceId,
+      actorUserId,
+      action: "SURVEY_DELIVERY_REVOKED",
+      entityType: "CustomerSurveyDelivery",
+      entityId: delivery.id,
+      metadata: { reason },
+    });
+
+    return updated;
+  }
+
+  /**
+   * Publicly retrieves ONLY non-sensitive survey definition metadata for a valid token.
+   * Zero internal database IDs, workspace details, or customer emails are exposed.
+   */
+  public async getPublicSurveyByToken(rawToken: string) {
+    const tokenHash = this.hashToken(rawToken);
+    const delivery = await prisma.customerSurveyDelivery.findUnique({
+      where: { secureTokenHash: tokenHash },
+      include: {
+        surveyDefinition: { select: { surveyType: true, status: true } },
+        surveyVersion: {
+          select: {
+            versionNumber: true,
+            title: true,
+            introText: true,
+            thankYouText: true,
+            questionsJson: true,
+          },
+        },
+      },
+    });
+
+    if (!delivery) {
+      throw new HttpError(404, "Invalid or unrecognized survey token.");
+    }
+    if (delivery.status === "REVOKED" || delivery.revokedAt) {
+      throw new HttpError(410, "This survey invitation has been revoked.");
+    }
+    if (new Date() > delivery.expiresAt) {
+      if (delivery.status !== "EXPIRED") {
+        await prisma.customerSurveyDelivery.update({
+          where: { id: delivery.id },
+          data: { status: "EXPIRED" },
+        });
+      }
+      throw new HttpError(410, "This survey link has expired.");
+    }
+    if (!delivery.allowMultipleResponses && (delivery.status === "RESPONDED" || delivery.responseCount >= 1)) {
+      throw new HttpError(409, "This survey invitation has already been completed.");
+    }
+    if (delivery.surveyDefinition.status !== "ACTIVE") {
+      throw new HttpError(410, "This survey is no longer accepting responses.");
+    }
+
+    return {
+      surveyType: delivery.surveyDefinition.surveyType,
+      versionNumber: delivery.surveyVersion.versionNumber,
+      title: delivery.surveyVersion.title,
+      introText: delivery.surveyVersion.introText,
+      thankYouText: delivery.surveyVersion.thankYouText,
+      questions: delivery.surveyVersion.questionsJson,
+      expiresAt: delivery.expiresAt,
     };
   }
 
@@ -413,15 +606,28 @@ export class CustomerSurveyService {
     workspaceId: string,
     surveyDefinitionId: string,
     input: SubmitSurveyResponseInput,
-    actorUserId?: string
+    actorUserId?: string,
+    surveyVersionIdOverride?: string
   ) {
     const survey = await this.getDefinition(workspaceId, surveyDefinitionId);
 
-    const latestPublishedVersion = await prisma.customerSurveyVersion.findFirst({
-      where: { surveyDefinitionId: survey.id, isPublished: true },
-      orderBy: { versionNumber: "desc" },
+    const account = await prisma.customerAccount.findFirst({
+      where: { id: input.customerAccountId, workspaceId },
     });
-    if (!latestPublishedVersion) {
+    if (!account) {
+      throw new HttpError(404, `Customer account '${input.customerAccountId}' not found in workspace.`);
+    }
+
+    const versionToUse = surveyVersionIdOverride
+      ? await prisma.customerSurveyVersion.findFirst({
+          where: { id: surveyVersionIdOverride, surveyDefinitionId: survey.id },
+        })
+      : await prisma.customerSurveyVersion.findFirst({
+          where: { surveyDefinitionId: survey.id, isPublished: true },
+          orderBy: { versionNumber: "desc" },
+        });
+
+    if (!versionToUse) {
       throw new HttpError(400, "Survey does not have an active published version.");
     }
 
@@ -431,7 +637,7 @@ export class CustomerSurveyService {
       data: {
         workspaceId,
         surveyDefinitionId: survey.id,
-        surveyVersionId: latestPublishedVersion.id,
+        surveyVersionId: versionToUse.id,
         surveyDeliveryId: input.surveyDeliveryId,
         customerAccountId: input.customerAccountId,
         contactId: input.contactId,
@@ -443,23 +649,23 @@ export class CustomerSurveyService {
         isVerified: true,
       },
       include: {
-        customerAccount: true,
-        contact: true,
+        surveyDefinition: { select: { id: true, name: true, slug: true, surveyType: true } },
+        customerAccount: { select: { id: true, name: true, slug: true } },
+        contact: { select: { id: true, name: true, email: true } },
       },
     });
 
-    // If delivery is linked, update delivery status
     if (input.surveyDeliveryId) {
       await prisma.customerSurveyDelivery.update({
         where: { id: input.surveyDeliveryId },
         data: {
           status: "RESPONDED",
           respondedAt: new Date(),
+          responseCount: { increment: 1 },
         },
       });
     }
 
-    // Closed-Loop: Materialize CustomerFeedbackRecord if freeText is provided
     if (input.freeTextFeedback && input.freeTextFeedback.trim().length > 0) {
       let feedbackType: any = "UNSOLICITED_FEEDBACK";
       if (survey.surveyType === "NPS") feedbackType = "NPS_COMMENT";
@@ -475,8 +681,11 @@ export class CustomerSurveyService {
           category: "PRODUCT_USABILITY",
           feedbackType,
           rawText: input.freeTextFeedback,
+          sentiment: this.mapScoreToSentiment(survey.surveyType, input.primaryScore),
+          rating: input.primaryScore,
           sourceSystem: `survey:${survey.slug}`,
           externalRecordId: response.id,
+          idempotencyKey: `survey_resp_${response.id}`,
         },
         actorUserId
       );
@@ -488,14 +697,35 @@ export class CustomerSurveyService {
       action: "SURVEY_RESPONSE_RECORDED",
       entityType: "CustomerSurveyResponse",
       entityId: response.id,
-      metadata: { description: `Response recorded for survey '${survey.name}' with score ${input.primaryScore ?? "N/A"}.` },
+      metadata: {
+        surveySlug: survey.slug,
+        scoreClassification,
+        hasComment: Boolean(input.freeTextFeedback?.trim()),
+      },
     });
+
+    await customerExperienceEventService.publishEvent(
+      workspaceId,
+      "SurveyResponseReceived",
+      {
+        responseId: response.id,
+        surveyDefinitionId: survey.id,
+        surveyType: survey.surveyType,
+        customerAccountId: input.customerAccountId,
+        primaryScore: input.primaryScore,
+        scoreClassification,
+      },
+      {
+        idempotencyKey: `cx_resp_${response.id}`,
+        subject: `CustomerAccount:${input.customerAccountId}`,
+      }
+    );
 
     return response;
   }
 
   /**
-   * Validates token and processes public survey submission without leaking internal data.
+   * Validates opaque secure token and processes public survey submission without leaking internal data.
    */
   public async submitPublicResponse(input: PublicSurveyResponseInput) {
     const tokenHash = this.hashToken(input.token);
@@ -511,8 +741,8 @@ export class CustomerSurveyService {
       throw new HttpError(404, "Invalid or unrecognized survey response token.");
     }
 
-    if (delivery.status === "RESPONDED") {
-      throw new HttpError(409, "This survey invitation has already been completed.");
+    if (delivery.status === "REVOKED" || delivery.revokedAt) {
+      throw new HttpError(410, "This survey invitation has been revoked.");
     }
 
     if (new Date() > delivery.expiresAt) {
@@ -521,6 +751,10 @@ export class CustomerSurveyService {
         data: { status: "EXPIRED" },
       });
       throw new HttpError(410, "This survey link has expired.");
+    }
+
+    if (!delivery.allowMultipleResponses && (delivery.status === "RESPONDED" || delivery.responseCount >= 1)) {
+      throw new HttpError(409, "This survey invitation has already been completed.");
     }
 
     return this.submitResponse(
@@ -533,13 +767,12 @@ export class CustomerSurveyService {
         primaryScore: input.primaryScore,
         freeTextFeedback: input.freeTextFeedback,
         answersJson: input.answersJson,
-      }
+      },
+      undefined,
+      delivery.surveyVersionId
     );
   }
 
-  /**
-   * Lists survey responses for workspace.
-   */
   public async listResponses(workspaceId: string, filters?: { surveyDefinitionId?: string; customerAccountId?: string }) {
     const where: any = { workspaceId };
     if (filters?.surveyDefinitionId) where.surveyDefinitionId = filters.surveyDefinitionId;

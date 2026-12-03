@@ -3819,17 +3819,24 @@ model CustomerFeedbackRecord {
   customerAccountId    String
   contactId            String?
   feedbackNumber       String                             // e.g. FB-1001
-  source               String                             // SURVEY, USER_MANUAL, CRM_INTEGRATION, SUPPORT_INTEGRATION, COMMUNICATION_REPLY, CUSTOMER_EVENT
-  category             String                             @default("PRODUCT_USABILITY") // PRODUCT_USABILITY, ONBOARDING, WORKFLOW_RELIABILITY, INTEGRATION_QUALITY, PERFORMANCE, DOCUMENTATION, SUPPORT_EXPERIENCE, BUSINESS_OUTCOMES, SECURITY_GOVERNANCE, PRICING_COMMERCIAL, FEATURE_REQUEST, OTHER
+  source               String                             // SURVEY, USER_MANUAL, CUSTOMER_SUCCESS_REVIEW, SUPPORT_CASE, PRODUCT_FEEDBACK, CUSTOMER_INTERVIEW, CRM_INTEGRATION, SUPPORT_INTEGRATION, COMMUNICATION_REPLY, CUSTOMER_EVENT
+  category             String                             @default("PRODUCT_USABILITY") // PRODUCT_USABILITY, ONBOARDING, WORKFLOW_RELIABILITY, INTEGRATION_QUALITY, PERFORMANCE, DOCUMENTATION, SUPPORT_EXPERIENCE, BUSINESS_OUTCOMES, SECURITY_GOVERNANCE, PRICING_COMMERCIAL, BILLING_EXPERIENCE, CUSTOMER_COMMUNICATION, FEATURE_REQUEST, OTHER
   feedbackType         String                             @default("UNSOLICITED_FEEDBACK") // NPS_COMMENT, CSAT_COMMENT, CES_COMMENT, SUPPORT_FEEDBACK, UNSOLICITED_FEEDBACK, INTERVIEW_NOTE, FEATURE_WISH
   rawText              String
   redactedText         String?
+  sentiment            String?                            // POSITIVE, NEUTRAL, NEGATIVE, MIXED (only when supported by evidence)
+  rating               Float?
   submissionTimestamp  DateTime                           @default(now())
   ingestionTimestamp   DateTime                           @default(now())
+  assignedOwnerId      String?
+  relatedProduct       String?
+  relatedService       String?
   relatedWorkflowId    String?
   relatedIntegrationId String?
   relatedJourneyStage  String?
   relatedObjectiveId   String?
+  relatedContractId    String?
+  relatedRenewalId     String?
   relatedIncidentId    String?
   relatedExecutionId   String?
   sourceSystem         String                             @default("flowforge")
@@ -3911,22 +3918,27 @@ model CustomerSurveyVersion {
 }
 
 model CustomerSurveyDelivery {
-  id                 String                     @id @default(uuid())
-  workspaceId        String
-  surveyDefinitionId String
-  surveyVersionId    String
-  customerAccountId  String
-  contactId          String?
-  channel            String                     @default("EMAIL") // EMAIL, IN_APP, MANUAL_LINK
-  recipientEmail     String?
-  status             String                     @default("SENT") // SCHEDULED, SENT, DELIVERED, OPENED, RESPONDED, EXPIRED, FAILED
-  secureTokenHash    String                     @unique
-  idempotencyKey     String?
-  expiresAt          DateTime
-  sentAt             DateTime                   @default(now())
-  respondedAt        DateTime?
-  deliveryError      String?
-  createdAt          DateTime                   @default(now())
+  id                     String                     @id @default(uuid())
+  workspaceId            String
+  surveyDefinitionId     String
+  surveyVersionId        String
+  customerAccountId      String
+  contactId              String?
+  channel                String                     @default("EMAIL") // EMAIL, IN_APP, MANUAL_LINK
+  recipientEmail         String?
+  status                 String                     @default("SENT") // SCHEDULED, SENT, DELIVERED, OPENED, RESPONDED, EXPIRED, REVOKED, FAILED
+  secureTokenHash        String                     @unique
+  allowMultipleResponses Boolean                    @default(false)
+  responseCount          Int                        @default(0)
+  idempotencyKey         String?
+  expiresAt              DateTime
+  sentAt                 DateTime                   @default(now())
+  respondedAt            DateTime?
+  revokedAt              DateTime?
+  revokedByUserId        String?
+  revokeReason           String?
+  deliveryError          String?
+  createdAt              DateTime                   @default(now())
 
   workspace          Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   surveyDefinition   CustomerSurveyDefinition   @relation(fields: [surveyDefinitionId], references: [id], onDelete: Cascade)
@@ -3995,11 +4007,13 @@ model CustomerFeedbackClassification {
   category             String
   sentiment            String                 @default("NEUTRAL") // POSITIVE, NEUTRAL, NEGATIVE, MIXED
   classificationMethod String                 @default("DETERMINISTIC_RULE") // DETERMINISTIC_RULE, AI_ASSISTED, HUMAN_CLASSIFIED
+  modelVersion         String?                // e.g. rule-v1.0 or gpt-4o-mini
   confidenceScore      Float?
   reviewStatus         String                 @default("PROPOSED") // PROPOSED, CONFIRMED, CORRECTED, REJECTED
   reviewedByUserId     String?
   reviewedAt           DateTime?
   correctionReason     String?
+  correctionHistory    Json                   @default("[]")
   createdAt            DateTime               @default(now())
 
   workspace            Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -4013,26 +4027,35 @@ model CustomerFeedbackClassification {
 }
 
 model CustomerExperienceIssue {
-  id                  String                            @id @default(uuid())
-  workspaceId         String
-  customerAccountId   String?
-  issueNumber         String
-  title               String
-  description         String
-  category            String                            @default("PRODUCT_USABILITY")
-  severity            String                            @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
-  status              String                            @default("OPEN") // OPEN, TRIAGED, INVESTIGATING, ACTION_PLANNED, IN_PROGRESS, RESOLVED, CLOSED, WONT_FIX
-  ownerUserId         String?
-  targetDate          DateTime?
-  relatedIncidentId   String?
-  rootCauseStatus     String                            @default("HYPOTHESIS") // UNKNOWN, HYPOTHESIS, INVESTIGATING, CONFIRMED, NOT_REPRODUCIBLE
-  rootCauseDetails    String?
-  resolutionSummary   String?
-  resolutionEvidence  Json                              @default("{}")
-  closedAt            DateTime?
-  closeReason         String?
-  createdAt           DateTime                          @default(now())
-  updatedAt           DateTime                          @updatedAt
+  id                   String                            @id @default(uuid())
+  workspaceId          String
+  customerAccountId    String?
+  issueNumber          String
+  title                String
+  description          String
+  category             String                            @default("PRODUCT_USABILITY")
+  severity             String                            @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
+  priority             String                            @default("MEDIUM") // LOW, MEDIUM, HIGH, URGENT
+  status               String                            @default("OPEN") // OPEN, TRIAGED, INVESTIGATING, ACTION_PLANNED, IN_PROGRESS, RESOLVED, VERIFIED, CLOSED, WONT_FIX
+  affectedAccountIds   Json                              @default("[]")
+  affectedSegments     Json                              @default("[]")
+  firstDetectedAt      DateTime                          @default(now())
+  lastObservedAt       DateTime                          @default(now())
+  ownerUserId          String?
+  targetDate           DateTime?
+  relatedIncidentId    String?
+  relatedWorkflowId    String?
+  relatedIntegrationId String?
+  rootCauseStatus      String                            @default("HYPOTHESIS") // UNKNOWN, HYPOTHESIS, INVESTIGATING, CONFIRMED, NOT_REPRODUCIBLE
+  rootCauseDetails     String?
+  resolutionSummary    String?
+  resolutionEvidence   Json                              @default("{}")
+  verifiedByUserId     String?
+  verifiedAt           DateTime?
+  closedAt             DateTime?
+  closeReason          String?
+  createdAt            DateTime                          @default(now())
+  updatedAt            DateTime                          @updatedAt
 
   workspace           Workspace                         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   customerAccount     CustomerAccount?                  @relation(fields: [customerAccountId], references: [id], onDelete: SetNull)
@@ -4062,25 +4085,33 @@ model CustomerExperienceIssueFeedback {
 }
 
 model CustomerExperienceActionPlan {
-  id                 String                  @id @default(uuid())
-  workspaceId        String
-  issueId            String
-  title              String
-  description        String
-  ownerUserId        String?
-  dueDate            DateTime?
-  expectedOutcome    String?
-  successMeasure     String?
-  status             String                  @default("PLANNED") // PLANNED, IN_PROGRESS, COMPLETED, CANCELLED
-  materializedTaskId String?
-  completedAt        DateTime?
-  completionEvidence Json                    @default("{}")
-  createdAt          DateTime                @default(now())
-  updatedAt          DateTime                @updatedAt
+  id                   String                  @id @default(uuid())
+  workspaceId          String
+  issueId              String
+  title                String
+  description          String
+  priority             String                  @default("MEDIUM") // LOW, MEDIUM, HIGH, URGENT
+  ownerUserId          String?
+  dueDate              DateTime?
+  expectedOutcome      String?
+  successMeasure       String?
+  milestones           Json                    @default("[]") // Array of { id, title, dueDate, completed, completedAt }
+  approvalStatus       String                  @default("PENDING_APPROVAL") // PENDING_APPROVAL, APPROVED, REJECTED
+  approvedByUserId     String?
+  approvedAt           DateTime?
+  status               String                  @default("PLANNED") // PLANNED, IN_PROGRESS, COMPLETED, CANCELLED
+  materializedTaskId   String?
+  idempotencyKey       String?
+  completedAt          DateTime?
+  completionEvidence   Json                    @default("{}")
+  outcomeVerification  Json?                   // Pre/post metric comparison, delta, verdict, limitations
+  createdAt            DateTime                @default(now())
+  updatedAt            DateTime                @updatedAt
 
-  workspace          Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  issue              CustomerExperienceIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+  workspace            Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  issue                CustomerExperienceIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
 
+  @@unique([workspaceId, idempotencyKey])
   @@index([workspaceId, issueId, status])
   @@map("customer_experience_action_plans")
 }
@@ -4089,13 +4120,14 @@ model CustomerExperienceMetricEvaluation {
   id                String           @id @default(uuid())
   workspaceId       String
   metricType        String           // NPS, CSAT, CES, GENERAL_FEEDBACK
-  evaluationWindow  String           // LAST_30_DAYS, LAST_90_DAYS, ALL_TIME
+  evaluationWindow  String           // LAST_30_DAYS, LAST_90_DAYS, ALL_TIME, CUSTOM
   startDate         DateTime
   endDate           DateTime
   sampleCount       Int
   score             Float?
   status            String           @default("VALID") // VALID, INSUFFICIENT_DATA, NO_DATA
   breakdownJson     Json             @default("{}")
+  sourceCoverage    Json             @default("{}")
   customerAccountId String?
   evaluatedAt       DateTime         @default(now())
 

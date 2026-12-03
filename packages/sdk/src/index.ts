@@ -1563,11 +1563,16 @@ export class FlowForgeClient {
     overview: {
       get: async (customerAccountId?: string) =>
         this.request<any>(`/customer-experience/overview${customerAccountId ? "?customerAccountId=" + customerAccountId : ""}`),
+      analyzeWithAi: async (data: { customerAccountId?: string; analysisType?: string; windowDays?: number }) =>
+        this.request<any>("/customer-experience/ai/analyze", "POST", data || {}),
+      syncDataProduct: async () =>
+        this.request<any>("/customer-experience/data-products/sync", "POST"),
     },
     feedback: {
       create: async (data: any) => this.request<any>("/customer-feedback", "POST", data),
       list: async (query?: any) => {
-        const q = new URLSearchParams(query as any).toString();
+        const clean = Object.fromEntries(Object.entries(query || {}).filter(([, v]) => v !== undefined && v !== ""));
+        const q = new URLSearchParams(clean as any).toString();
         return this.request<any>(`/customer-feedback${q ? "?" + q : ""}`);
       },
       get: async (id: string) => this.request<any>(`/customer-feedback/${id}`),
@@ -1586,20 +1591,36 @@ export class FlowForgeClient {
       publishVersion: async (id: string, versionNumber: number) =>
         this.request<any>(`/customer-surveys/${id}/versions/${versionNumber}/publish`, "POST"),
       deliver: async (data: any) => this.request<any>("/customer-surveys/deliver", "POST", data),
+      listDeliveries: async (query?: any) => {
+        const clean = Object.fromEntries(Object.entries(query || {}).filter(([, v]) => v !== undefined && v !== ""));
+        const q = new URLSearchParams(clean as any).toString();
+        return this.request<any>(`/customer-surveys/deliveries${q ? "?" + q : ""}`);
+      },
+      revokeDelivery: async (deliveryId: string, reason: string) =>
+        this.request<any>(`/customer-surveys/deliveries/${deliveryId}/revoke`, "POST", { reason }),
+      getPublicByToken: async (token: string) =>
+        this.request<any>(`/customer-surveys/public/${encodeURIComponent(token)}`),
       submitResponse: async (id: string, data: any) => this.request<any>(`/customer-surveys/${id}/responses`, "POST", data),
       submitPublicResponse: async (data: any) => this.request<any>("/customer-surveys/public/respond", "POST", data),
       listResponses: async (query?: any) => {
-        const q = new URLSearchParams(query as any).toString();
+        const clean = Object.fromEntries(Object.entries(query || {}).filter(([, v]) => v !== undefined && v !== ""));
+        const q = new URLSearchParams(clean as any).toString();
         return this.request<any>(`/customer-surveys/responses${q ? "?" + q : ""}`);
       },
     },
     metrics: {
       evaluate: async (query: any) => {
-        const q = new URLSearchParams(query as any).toString();
+        const clean = Object.fromEntries(Object.entries(query || {}).filter(([, v]) => v !== undefined && v !== ""));
+        const q = new URLSearchParams(clean as any).toString();
         return this.request<any>(`/customer-experience/metrics/evaluate${q ? "?" + q : ""}`);
       },
-      getHistory: async (metricType?: string) =>
-        this.request<any>(`/customer-experience/metrics/history${metricType ? "?metricType=" + metricType : ""}`),
+      getHistory: async (metricType?: string, customerAccountId?: string) => {
+        const clean = Object.fromEntries(
+          Object.entries({ metricType, customerAccountId }).filter(([, v]) => v !== undefined && v !== "")
+        );
+        const q = new URLSearchParams(clean as any).toString();
+        return this.request<any>(`/customer-experience/metrics/history${q ? "?" + q : ""}`);
+      },
     },
     themes: {
       list: async () => this.request<any>("/customer-experience/themes"),
@@ -1610,9 +1631,12 @@ export class FlowForgeClient {
         this.request<any>(`/customer-experience/classifications/${id}/review`, "POST", data),
     },
     issues: {
+      checkDuplicates: async (data: { title: string; category?: string; customerAccountId?: string }) =>
+        this.request<any>("/customer-experience/issues/check-duplicates", "POST", data),
       create: async (data: any) => this.request<any>("/customer-experience/issues", "POST", data),
       list: async (query?: any) => {
-        const q = new URLSearchParams(query as any).toString();
+        const clean = Object.fromEntries(Object.entries(query || {}).filter(([, v]) => v !== undefined && v !== ""));
+        const q = new URLSearchParams(clean as any).toString();
         return this.request<any>(`/customer-experience/issues${q ? "?" + q : ""}`);
       },
       get: async (id: string) => this.request<any>(`/customer-experience/issues/${id}`),
@@ -1623,6 +1647,12 @@ export class FlowForgeClient {
         this.request<any>(`/customer-experience/issues/${issueId}/actions`, "POST", data),
       updateActionPlan: async (actionPlanId: string, data: any) =>
         this.request<any>(`/customer-experience/actions/${actionPlanId}`, "PATCH", data),
+      approveActionPlan: async (actionPlanId: string, data: { approvalStatus: "APPROVED" | "REJECTED"; notes?: string }) =>
+        this.request<any>(`/customer-experience/actions/${actionPlanId}/approve`, "POST", data),
+      verifyActionOutcome: async (
+        actionPlanId: string,
+        data: { metricType?: string; windowDays?: number; verificationNotes?: string }
+      ) => this.request<any>(`/customer-experience/actions/${actionPlanId}/verify-outcome`, "POST", data),
     },
   };
 
