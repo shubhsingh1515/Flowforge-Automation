@@ -2,6 +2,7 @@ import { FastifyInstance } from "fastify";
 import { authenticateRequest } from "../plugins/auth.js";
 import { CreateReleaseArtifactSchema } from "@flowforge/shared";
 import { releaseService } from "../services/releases.js";
+import { policyEngineService } from "../services/policyEngineService.js";
 import { z } from "zod";
 
 export async function releaseRoutes(server: FastifyInstance) {
@@ -28,6 +29,16 @@ export async function releaseRoutes(server: FastifyInstance) {
         workflowId: id,
         workflowVersionId: body.workflowVersionId,
         summary: body.summary,
+      });
+
+      await policyEngineService.enforcePolicy({
+        workspaceId,
+        actorUserId: userId,
+        actorRole: request.authUser!.workspaceRole,
+        actorType: request.authUser!.isApiKey ? "API_KEY" : "USER",
+        action: "WORKFLOW_PUBLISH",
+        workflowId: id,
+        workflowVersionId: body.workflowVersionId,
       });
 
       const artifact = await releaseService.createReleaseArtifact(workspaceId, (userId || "system"), input);

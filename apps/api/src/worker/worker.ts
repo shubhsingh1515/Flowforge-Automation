@@ -3,6 +3,7 @@ import { QUEUE_NAME, redisConnection, WorkflowJobData } from "./queue.js";
 import { runWorkflowExecution } from "../engine/runner.js";
 import { prisma, ExecutionStatus } from "@flowforge/database";
 import { config } from "../config.js";
+import { policyEngineService } from "../services/policyEngineService.js";
 
 const NON_RETRYABLE_ERROR_CATEGORIES = new Set([
   "INVALID_CONFIG",
@@ -10,6 +11,7 @@ const NON_RETRYABLE_ERROR_CATEGORIES = new Set([
   "SSRF_VIOLATION",
   "AUTH_FAILURE",
   "RESOURCE_LIMIT_EXCEEDED",
+  "GOVERNANCE_BLOCKED",
 ]);
 
 let workerInstance: Worker<WorkflowJobData> | null = null;
@@ -21,6 +23,8 @@ export function createWorkflowWorker(concurrency = config.workerConcurrency): Wo
       let { executionId, workflowId, versionId, triggerPayload, correlationId, traceparent, attempt, resumeNodeId } = job.data;
 
       // If scheduled repeatable job, create execution record if not present
+      let workflowWorkspaceId: string | null = null;
+      const isScheduled = !executionId;
       if (!executionId) {
         const workflow = await prisma.workflow.findUnique({
           where: { id: workflowId },
@@ -29,6 +33,32 @@ export function createWorkflowWorker(concurrency = config.workerConcurrency): Wo
 
         if (!workflow || workflow.status !== "ACTIVE") {
           console.log(`Skipping scheduled execution for inactive/deleted workflow: ${workflowId}`);
+          return;
+        }
+        workflowWorkspaceId = workflow.workspaceId;
+
+        const schedPolicyEval = await policyEngineService.evaluatePolicy({
+          workspaceId: workflow.workspaceId,
+          actorType: "SCHEDULER",
+          action: "SCHEDULED_EXECUTE",
+          workflowId,
+          workflowVersionId: workflow.versions[0]?.id,
+          correlationId: correlationId || `sched_${Date.now()}`,
+        });
+
+        if (!schedPolicyEval.allowed) {
+          await prisma.workflowExecution.create({
+            data: {
+              workflowId,
+              versionId: workflow.versions[0]?.id,
+              status: ExecutionStatus.FAILED,
+              errorCategory: "GOVERNANCE_BLOCKED",
+              errorSummary: schedPolicyEval.explanation,
+              triggerEvent: triggerPayload || {},
+              correlationId: correlationId || `sched_${Date.now()}`,
+              traceparent: traceparent || null,
+            },
+          });
           return;
         }
 
@@ -46,6 +76,36 @@ export function createWorkflowWorker(concurrency = config.workerConcurrency): Wo
         });
         executionId = execRecord.id;
         versionId = execRecord.versionId;
+      }
+
+      if (!isScheduled) {
+        const wfMeta = await prisma.workflow.findUnique({
+          where: { id: workflowId },
+          select: { workspaceId: true },
+        });
+        workflowWorkspaceId = wfMeta?.workspaceId || null;
+        if (workflowWorkspaceId) {
+          const workerPolicyEval = await policyEngineService.evaluatePolicy({
+            workspaceId: workflowWorkspaceId,
+            actorType: "WORKER",
+            action: "WORKER_EXECUTE",
+            workflowId,
+            workflowVersionId: versionId || undefined,
+            correlationId,
+          });
+          if (!workerPolicyEval.allowed) {
+            await prisma.workflowExecution.update({
+              where: { id: executionId },
+              data: {
+                status: ExecutionStatus.FAILED,
+                errorCategory: "GOVERNANCE_BLOCKED",
+                errorSummary: workerPolicyEval.explanation,
+                finishedAt: new Date(),
+              },
+            });
+            return;
+          }
+        }
       }
 
       console.log(

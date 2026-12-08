@@ -258,6 +258,19 @@ model Workspace {
   customerEmbedConfigs           CustomerEmbedConfig[]
   customerEmbedTokens            CustomerEmbedToken[]
   portalAnalyticsEvents          CustomerPortalAnalyticsEvent[]
+  // Phase 30: Advanced Workflow Governance, Policy Enforcement & Compliance
+  governancePolicies             GovernancePolicy[]
+  governancePolicyVersions       GovernancePolicyVersion[]
+  governancePolicyAssignments    GovernancePolicyAssignment[]
+  governancePolicyEvaluations    GovernancePolicyEvaluation[]
+  governancePolicyViolations     GovernancePolicyViolation[]
+  governancePolicyTestCases      GovernancePolicyTestCase[]
+  governanceApprovalDefinitions  GovernanceApprovalDefinition[]
+  governanceApprovalRequests     GovernanceApprovalRequest[]
+  governanceApprovalDecisions    GovernanceApprovalDecision[]
+  governancePolicyExceptions     GovernancePolicyException[]
+  workflowRiskEvaluations        WorkflowRiskEvaluation[]
+  governanceReports              GovernanceReport[]
 
   @@map("workspaces")
 }
@@ -295,6 +308,11 @@ model Workflow {
   lifecycleStatus   String         @default("DRAFT")
   nextReviewDate    DateTime?
   escalationContact String?
+  tags              String[]       @default([])
+  dataClassification String        @default("INTERNAL") // PUBLIC, INTERNAL, CONFIDENTIAL, RESTRICTED
+  aiGenerated       Boolean        @default(false)
+  aiProvenance      Json?
+  archivedAt        DateTime?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 
@@ -318,6 +336,12 @@ model Workflow {
   // Phase 29
   customerRequestForms     CustomerRequestForm[]
   customerWorkflowRequests CustomerWorkflowRequest[]
+  // Phase 30
+  governanceEvaluations    GovernancePolicyEvaluation[]
+  governanceViolations     GovernancePolicyViolation[]
+  governanceApprovals      GovernanceApprovalRequest[]
+  governanceExceptions     GovernancePolicyException[]
+  riskEvaluations          WorkflowRiskEvaluation[]
 
   @@index([workspaceId, status])
   @@index([workspaceId, createdAt])
@@ -1362,6 +1386,8 @@ model Organization {
   workspaces  Workspace[]
   memberships OrganizationMembership[]
   teams       Team[]
+  governancePolicies          GovernancePolicy[]
+  governancePolicyAssignments GovernancePolicyAssignment[]
 
   @@map("organizations")
 }
@@ -4657,4 +4683,343 @@ model CustomerPortalAnalyticsEvent {
   @@index([workspaceId, portalId, occurredAt])
   @@index([workspaceId, portalId, eventType])
   @@map("customer_portal_analytics_events")
+}
+
+
+// ==========================================
+// Phase 30: Advanced Workflow Governance, Policy Enforcement & Enterprise Compliance
+// ==========================================
+
+model GovernancePolicy {
+  id                     String    @id @default(uuid())
+  workspaceId            String
+  organizationId         String?
+  slug                   String
+  name                   String
+  description            String?
+  category               String    @default("WORKFLOW_SECURITY") // WORKFLOW_SECURITY, CONNECTOR_RESTRICTIONS, DATA_GOVERNANCE, CREDENTIAL_GOVERNANCE, DEPLOYMENT_GOVERNANCE, PRODUCTION_EXECUTION, APPROVAL_REQUIREMENTS, AI_WORKFLOW_GOVERNANCE, COST_USAGE_GOVERNANCE, RELIABILITY_REQUIREMENTS, COMPLIANCE_REQUIREMENTS, RETENTION_DATA_HANDLING
+  scopeType              String    @default("WORKSPACE") // WORKSPACE, ORGANIZATION, ENVIRONMENT, TEAM, WORKFLOW, CONNECTOR
+  enforcementMode        String    @default("MANDATORY") // MANDATORY, ADVISORY
+  defaultDecision        String    @default("DENY") // ALLOW, DENY, REQUIRE_APPROVAL, REQUIRE_REVIEW, WARN, RESTRICTED
+  status                 String    @default("DRAFT") // DRAFT, ACTIVE, DISABLED, RETIRED
+  isWaivable             Boolean   @default(true)
+  priority               Int       @default(100)
+  currentVersionNumber   Int       @default(1)
+  publishedVersionId     String?
+  draftRuleAst           Json      @default("{}") // Mutable draft AST until published into immutable GovernancePolicyVersion
+  draftTargetActions     String[]  @default(["WORKFLOW_ACTIVATE", "WORKFLOW_PUBLISH", "PRODUCTION_PROMOTE"])
+  draftExplanation       String?
+  ownerUserId            String?
+  createdByUserId        String?
+  retiredAt              DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  workspace              Workspace                    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  organization           Organization?                @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  versions               GovernancePolicyVersion[]
+  assignments            GovernancePolicyAssignment[]
+  violations             GovernancePolicyViolation[]
+  testCases              GovernancePolicyTestCase[]
+  approvalDefinitions    GovernanceApprovalDefinition[]
+  exceptions             GovernancePolicyException[]
+
+  @@unique([workspaceId, slug])
+  @@index([workspaceId, status, enforcementMode])
+  @@index([workspaceId, category])
+  @@map("governance_policies")
+}
+
+model GovernancePolicyVersion {
+  id                  String   @id @default(uuid())
+  workspaceId         String
+  policyId            String
+  versionNumber       Int
+  isPublished         Boolean  @default(false)
+  ruleAst             Json     // Immutable declarative AST
+  ruleSchemaVersion   String   @default("p30.rule/v1")
+  targetActions       String[] @default([])
+  enforcementMode     String   // MANDATORY, ADVISORY
+  decisionOnMatch     String   // ALLOW, DENY, REQUIRE_APPROVAL, REQUIRE_REVIEW, WARN, RESTRICTED
+  explanation         String?
+  requiredNextAction  String?
+  contentHash         String
+  publishedAt         DateTime?
+  publishedByUserId   String?
+  createdAt           DateTime @default(now())
+
+  workspace           Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  policy              GovernancePolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@unique([policyId, versionNumber])
+  @@index([workspaceId, policyId, isPublished])
+  @@map("governance_policy_versions")
+}
+
+model GovernancePolicyAssignment {
+  id             String    @id @default(uuid())
+  workspaceId    String
+  organizationId String?
+  policyId       String
+  scopeType      String    // WORKSPACE, ORGANIZATION, ENVIRONMENT, TEAM, WORKFLOW, CONNECTOR
+  scopeTargetId  String?   // environmentId, teamId, workflowId, integrationKey, or null for WORKSPACE
+  isActive       Boolean   @default(true)
+  assignedById   String?
+  expiresAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  workspace      Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  organization   Organization?    @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  policy         GovernancePolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@unique([policyId, scopeType, scopeTargetId])
+  @@index([workspaceId, scopeType, scopeTargetId, isActive])
+  @@map("governance_policy_assignments")
+}
+
+model GovernancePolicyEvaluation {
+  id                   String    @id @default(uuid())
+  workspaceId          String
+  correlationId        String
+  action               String
+  actorUserId          String?
+  actorRole            String?
+  actorType            String    @default("USER") // USER, API_KEY, WORKER, SCHEDULER, WEBHOOK, AI
+  workflowId           String?
+  workflowVersionId    String?
+  environmentId        String?
+  releaseArtifactId    String?
+  decision             String    // ALLOW, DENY, REQUIRE_APPROVAL, REQUIRE_REVIEW, WARN, RESTRICTED
+  allowed              Boolean
+  mandatoryBlocked     Boolean   @default(false)
+  applicablePolicyIds  Json      @default("[]")
+  policyVersions       Json      @default("[]") // [{ policyId, versionNumber, enforcementMode, decision }]
+  explanation          String
+  requiredNextAction   String?
+  evidenceReferences   Json      @default("[]")
+  contextSnapshot      Json      @default("{}") // Safe sanitized attribute snapshot (zero secrets)
+  exceptionId          String?
+  approvalRequestId    String?
+  evaluationDurationMs Int       @default(0)
+  evaluatedAt          DateTime  @default(now())
+
+  workspace            Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workflow             Workflow?                  @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+  violations           GovernancePolicyViolation[]
+
+  @@index([workspaceId, evaluatedAt])
+  @@index([workspaceId, workflowId, action])
+  @@index([workspaceId, decision])
+  @@index([correlationId])
+  @@map("governance_policy_evaluations")
+}
+
+model GovernancePolicyViolation {
+  id                  String   @id @default(uuid())
+  workspaceId         String
+  evaluationId        String
+  policyId            String?
+  policyVersionNumber Int?
+  workflowId          String?
+  action              String
+  severity            String   @default("HIGH") // LOW, MEDIUM, HIGH, CRITICAL
+  enforcementMode     String   @default("MANDATORY") // MANDATORY, ADVISORY
+  message             String
+  remediationHint     String?
+  resolvedAt          DateTime?
+  createdAt           DateTime @default(now())
+
+  workspace           Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  evaluation          GovernancePolicyEvaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  policy              GovernancePolicy?          @relation(fields: [policyId], references: [id], onDelete: SetNull)
+  workflow            Workflow?                  @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, workflowId, resolvedAt])
+  @@map("governance_policy_violations")
+}
+
+model GovernancePolicyTestCase {
+  id               String    @id @default(uuid())
+  workspaceId      String
+  policyId         String
+  name             String
+  sampleContext    Json
+  expectedDecision String
+  lastRunResult    String?
+  lastRunPassed    Boolean?
+  lastRunAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  workspace        Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  policy           GovernancePolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, policyId])
+  @@map("governance_policy_test_cases")
+}
+
+model GovernanceApprovalDefinition {
+  id                     String   @id @default(uuid())
+  workspaceId            String
+  policyId               String?
+  name                   String
+  actionType             String   // WORKFLOW_PUBLISH, PRODUCTION_PROMOTE, WORKFLOW_ACTIVATE, CONNECTOR_USAGE, EXCEPTION_APPROVAL, OWNERSHIP_TRANSFER, DESTRUCTIVE_ACTION
+  approvalMode           String   @default("SINGLE") // SINGLE, SEQUENTIAL, PARALLEL
+  requiredApproverRoles  String[] @default(["OWNER", "ADMIN"])
+  requiredApproverTeamId String?
+  minimumApprovals       Int      @default(1)
+  requireSeparationOfDuties Boolean @default(true)
+  invalidateOnVersionChange Boolean @default(true)
+  expirationHours        Int      @default(72)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  workspace              Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  policy                 GovernancePolicy? @relation(fields: [policyId], references: [id], onDelete: SetNull)
+  requests               GovernanceApprovalRequest[]
+
+  @@index([workspaceId, actionType])
+  @@map("governance_approval_definitions")
+}
+
+model GovernanceApprovalRequest {
+  id                        String    @id @default(uuid())
+  workspaceId               String
+  definitionId              String?
+  workflowId                String?
+  workflowVersionId         String?
+  workflowVersionNumber     Int?
+  releaseArtifactId         String?
+  environmentId             String?
+  actionType                String
+  title                     String
+  justification             String?
+  riskLevel                 String    @default("MEDIUM") // LOW, MEDIUM, HIGH, CRITICAL
+  requestedByUserId         String
+  status                    String    @default("PENDING") // PENDING, APPROVED, REJECTED, CHANGES_REQUESTED, EXPIRED, INVALIDATED, CANCELLED
+  minimumApprovals          Int       @default(1)
+  currentApprovalsCount     Int       @default(0)
+  requireSeparationOfDuties Boolean   @default(true)
+  requiredApproverRoles     String[]  @default(["OWNER", "ADMIN"])
+  evidenceSnapshot          Json      @default("{}")
+  expiresAt                 DateTime
+  decidedAt                 DateTime?
+  invalidatedReason         String?
+  idempotencyKey            String?
+  createdAt                 DateTime  @default(now())
+  updatedAt                 DateTime  @updatedAt
+
+  workspace                 Workspace                     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  definition                GovernanceApprovalDefinition? @relation(fields: [definitionId], references: [id], onDelete: SetNull)
+  workflow                  Workflow?                     @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  decisions                 GovernanceApprovalDecision[]
+
+  @@unique([workspaceId, idempotencyKey])
+  @@index([workspaceId, status])
+  @@index([workspaceId, workflowId, workflowVersionId, status])
+  @@map("governance_approval_requests")
+}
+
+model GovernanceApprovalDecision {
+  id                 String   @id @default(uuid())
+  workspaceId        String
+  approvalRequestId  String
+  approverUserId     String
+  approverRole       String
+  delegatedFromId    String?
+  decision           String   // APPROVED, REJECTED, CHANGES_REQUESTED
+  comment            String?
+  evidenceAttachment Json?
+  stepNumber         Int      @default(1)
+  decidedAt          DateTime @default(now())
+
+  workspace          Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  approvalRequest    GovernanceApprovalRequest @relation(fields: [approvalRequestId], references: [id], onDelete: Cascade)
+
+  @@unique([approvalRequestId, approverUserId])
+  @@index([workspaceId, approvalRequestId])
+  @@map("governance_approval_decisions")
+}
+
+model GovernancePolicyException {
+  id                   String    @id @default(uuid())
+  workspaceId          String
+  policyId             String
+  workflowId           String?
+  environmentId        String?
+  scopeType            String    @default("WORKFLOW") // WORKFLOW, ENVIRONMENT, CONNECTOR, TEAM
+  scopeTargetId        String?
+  justification        String
+  riskAcknowledgement  String
+  compensatingControls String
+  evidenceAttachments  Json      @default("[]")
+  status               String    @default("PENDING") // PENDING, APPROVED, REJECTED, EXPIRED, REVOKED
+  requestedByUserId    String
+  approvedByUserId     String?
+  approvedAt           DateTime?
+  expiresAt            DateTime
+  revokedByUserId      String?
+  revokedAt            DateTime?
+  revokedReason        String?
+  usageCount           Int       @default(0)
+  lastUsedAt           DateTime?
+  idempotencyKey       String?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  workspace            Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  policy               GovernancePolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  workflow             Workflow?        @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, idempotencyKey])
+  @@index([workspaceId, policyId, status, expiresAt])
+  @@index([workspaceId, workflowId, status])
+  @@map("governance_policy_exceptions")
+}
+
+model WorkflowRiskEvaluation {
+  id                   String   @id @default(uuid())
+  workspaceId          String
+  workflowId           String
+  workflowVersionId    String?
+  riskScore            Float    // Calibrated 0..100 additive score under classificationVersion
+  riskLevel            String   // LOW, MEDIUM, HIGH, CRITICAL
+  classificationVersion String  @default("risk-v1.0")
+  riskFactors          Json     @default("[]") // [{ factor, points, description, evidence }]
+  evidenceReferences   Json     @default("[]")
+  connectorExposure    Json     @default("[]")
+  dataClassification   String   @default("INTERNAL")
+  requiredActions      String[] @default([])
+  isLatest             Boolean  @default(true)
+  evaluatedAt          DateTime @default(now())
+
+  workspace            Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workflow             Workflow  @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, workflowId, isLatest])
+  @@index([workspaceId, riskLevel])
+  @@map("workflow_risk_evaluations")
+}
+
+model GovernanceReport {
+  id                     String   @id @default(uuid())
+  workspaceId            String
+  reportType             String   // POLICY_INVENTORY, POLICY_EVALUATIONS, APPROVAL_HISTORY, EXCEPTION_HISTORY, WORKFLOW_RISK_INVENTORY, DEPLOYMENT_CHECKS, CONNECTOR_COMPLIANCE, DATA_GOVERNANCE, VIOLATIONS_SUMMARY
+  format                 String   @default("JSON") // JSON, CSV
+  filters                Json     @default("{}")
+  policyVersionsSnapshot Json     @default("[]")
+  sourceReferences       Json     @default("{}")
+  payloadJson            Json
+  integritySha256        String
+  generatedByUserId      String
+  complianceExportJobId  String?
+  disclaimer             String   @default("Point-in-time governance evidence export; does not constitute formal regulatory compliance certification.")
+  generatedAt            DateTime @default(now())
+
+  workspace              Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, reportType, generatedAt])
+  @@map("governance_reports")
 }

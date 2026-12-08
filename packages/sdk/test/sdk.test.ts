@@ -2035,4 +2035,46 @@ describe("FlowForge TypeScript SDK Client Suite", () => {
     expect(req.data.request.referenceNumber).toBe("REQ-1001");
   });
 
+  it("supports Phase 30 governance policies, rule testing, evaluations, approvals, exceptions, risks & reports", async () => {
+    const client = new FlowForgeClient({
+      baseUrl: "http://127.0.0.1:4000/api/v1",
+      apiKey: "ffk_test_key",
+    });
+
+    global.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const u = String(url);
+      if (u.includes("/governance/overview")) {
+        return { ok: true, status: 200, json: async () => ({ data: { activeMandatoryPolicies: 4, policyViolations: 1 } }) };
+      }
+      if (u.includes("/governance/policies/pol-1/test")) {
+        return { ok: true, status: 200, json: async () => ({ data: { decision: "DENY", matched: true } }) };
+      }
+      if (u.includes("/governance/policies")) {
+        return { ok: true, status: 201, json: async () => ({ data: { id: "pol-1", slug: "block-uncertified", status: "ACTIVE" } }) };
+      }
+      if (u.includes("/governance/approvals")) {
+        return { ok: true, status: 201, json: async () => ({ data: { id: "app-1", status: "APPROVED" } }) };
+      }
+      if (u.includes("/governance/reports")) {
+        return { ok: true, status: 201, json: async () => ({ data: { id: "rep-1", integritySha256: "abc123" } }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ data: {} }) };
+    });
+
+    const ov = await client.governance.overview();
+    expect(ov.data.activeMandatoryPolicies).toBe(4);
+
+    const pol = await client.governance.policies.create({ name: "Block Uncertified", slug: "block-uncertified" });
+    expect(pol.data.id).toBe("pol-1");
+
+    const testRes = await client.governance.policies.test("pol-1", { sampleContext: { hasUncertifiedConnector: true } });
+    expect(testRes.data.decision).toBe("DENY");
+
+    const appDec = await client.governance.approvals.decide("app-1", { decision: "APPROVED" });
+    expect(appDec.data.status).toBe("APPROVED");
+
+    const rep = await client.governance.reports.generate({ reportType: "POLICY_EVALUATIONS", format: "JSON" });
+    expect(rep.data.integritySha256).toBe("abc123");
+  });
+
 });

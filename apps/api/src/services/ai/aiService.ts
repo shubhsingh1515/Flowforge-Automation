@@ -20,6 +20,8 @@ import { buildRegistryContextPrompt } from "./registryGroundedPrompt.js";
 import { entitlementService } from "../entitlements.js";
 import { diagnosticsService } from "../diagnostics.js";
 import { redactSensitiveData } from "../tracing.js";
+import { policyEngineService } from "../policyEngineService.js";
+import { workflowRiskService } from "../workflowRiskService.js";
 
 export class AiService {
   /**
@@ -139,6 +141,24 @@ Output strictly JSON matching this structure:
     // Record usage
     await entitlementService.recordAiUsage(workspaceId, "generate-workflow");
 
+    // Phase 30: Evaluate AI-generated workflow proposal against governance policies & risk model
+    const [governanceEvaluation, riskAssessment] = await Promise.all([
+      policyEngineService.evaluatePolicy({
+        workspaceId,
+        actorUserId: userId,
+        actorType: "AI",
+        action: "AI_WORKFLOW_CHANGE",
+        candidateNodes: nodes,
+        candidateAiGenerated: true,
+        persistEvaluation: true,
+      }),
+      workflowRiskService.computeDeterministicRisk({
+        workspaceId,
+        nodes,
+        aiGenerated: true,
+      }),
+    ]);
+
     return {
       name: input.workflowName || proposalData.name || "AI Generated Automation",
       description: proposalData.description || `Generated from: ${input.prompt.substring(0, 80)}`,
@@ -153,7 +173,10 @@ Output strictly JSON matching this structure:
       provider: response.provider,
       model: response.model,
       isSimulated: response.isSimulated,
-    };
+      aiGenerated: true,
+      governanceEvaluation,
+      riskAssessment,
+    } as any;
   }
 
   /**

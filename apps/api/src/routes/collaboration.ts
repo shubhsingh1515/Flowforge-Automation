@@ -22,6 +22,7 @@ import { teamService } from "../services/teamService.js";
 import { permissionService } from "../services/permissionService.js";
 import { reviewService } from "../services/reviewService.js";
 import { governanceService } from "../services/governance.js";
+import { policyEngineService } from "../services/policyEngineService.js";
 import { reliabilityService } from "../services/reliabilityService.js";
 import { complianceService } from "../services/complianceService.js";
 
@@ -292,7 +293,16 @@ export async function collaborationRoutes(fastify: FastifyInstance) {
       },
     },
     async (request, reply) => {
-      const { workspaceId, id: userId } = request.authUser!;
+      const { workspaceId, id: userId, workspaceRole } = request.authUser!;
+      if (request.body.resourceType === "WORKFLOW") {
+        await policyEngineService.enforcePolicy({
+          workspaceId,
+          actorUserId: userId,
+          actorRole: workspaceRole,
+          action: "WORKFLOW_SHARE",
+          workflowId: request.body.resourceId,
+        });
+      }
       const perm = await permissionService.grantPermission(workspaceId, userId, request.body);
       return reply.status(201).send({ data: perm });
     }
@@ -352,7 +362,16 @@ export async function collaborationRoutes(fastify: FastifyInstance) {
       },
     },
     async (request, reply) => {
-      const { workspaceId, id: userId } = request.authUser!;
+      const { workspaceId, id: userId, workspaceRole } = request.authUser!;
+      if (request.body.ownerUserId) {
+        await policyEngineService.enforcePolicy({
+          workspaceId,
+          actorUserId: userId,
+          actorRole: workspaceRole,
+          action: "OWNERSHIP_TRANSFER",
+          workflowId: request.params.id,
+        });
+      }
       const updated = await governanceService.updateWorkflowStewardship(
         workspaceId,
         request.params.id,

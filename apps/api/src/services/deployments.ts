@@ -11,6 +11,7 @@ import { auditLogService } from "./auditLog.js";
 import { outboundWebhookService } from "./outboundWebhooks.js";
 import { governanceService } from "./governance.js";
 import { simulationGateService } from "./simulationGateService.js";
+import { policyEngineService } from "./policyEngineService.js";
 
 export class DeploymentService {
   /**
@@ -206,17 +207,32 @@ export class DeploymentService {
       }
     }
 
+    // 6. Phase 30: Mandatory Policy Evaluation for Artifact & Environment
+    const policyEval = await policyEngineService.evaluatePolicy({
+      workspaceId,
+      action: env.type === "PRODUCTION" ? "PRODUCTION_PROMOTE" : "DEPLOYMENT_REQUEST",
+      workflowId: artifact.workflowId,
+      workflowVersionId: artifact.workflowVersionId || undefined,
+      environmentId,
+      releaseArtifactId,
+      persistEvaluation: false,
+    });
+    if (!policyEval.allowed) {
+      errors.push(`Governance policy block (${policyEval.decision}): ${policyEval.explanation}`);
+    }
+
     return {
       valid: errors.length === 0,
       errors,
-      warnings,
+      warnings: [...warnings, ...(policyEval.warnings || [])],
       requiredVariables,
       missingVariables,
       requiredIntegrations,
       missingBindings,
       testGatePassed,
       simulationGateEvaluation: gateEval,
-    };
+      policyEvaluation: policyEval,
+    } as ValidationResult & { policyEvaluation?: any };
   }
 
   /**
@@ -269,6 +285,18 @@ export class DeploymentService {
       const msgs = policyEval.violations.map((v) => v.message).join("; ");
       throw new Error(`Enterprise Governance Policy violation: ${msgs}`);
     }
+
+    // 3c. Phase 30 Mandatory Policy Enforcement bound to exact releaseArtifactId + environmentId
+    await policyEngineService.enforcePolicy({
+      workspaceId,
+      actorUserId: userId,
+      actorRole: userRole,
+      actorType: "USER",
+      action: env.type === "PRODUCTION" ? "PRODUCTION_PROMOTE" : "DEPLOYMENT_REQUEST",
+      workflowId: input.workflowId,
+      environmentId: input.environmentId,
+      releaseArtifactId: input.releaseArtifactId,
+    });
 
     // 4. Compute structural diff against current active release in environment
     let diffSummary: StructuralDiff | null = null;

@@ -12,6 +12,9 @@ import { templateService } from "../services/templates.js";
 import { workflowVersioningService } from "../services/workflowVersioning.js";
 import { governanceService } from "../services/governance.js";
 import { reviewService, computeGraphHash } from "../services/reviewService.js";
+import { policyEngineService } from "../services/policyEngineService.js";
+import { governanceApprovalService } from "../services/governanceApprovalService.js";
+import { workflowRiskService } from "../services/workflowRiskService.js";
 import { z } from "zod";
 
 export async function workflowRoutes(server: FastifyInstance) {
@@ -115,11 +118,25 @@ export async function workflowRoutes(server: FastifyInstance) {
     },
     preHandler: [requireScope("workflows:write")],
     handler: async (request, reply) => {
-      const { workspaceId } = request.authUser!;
+      const { workspaceId, id: userId, workspaceRole, isApiKey } = request.authUser!;
       const data = CreateWorkflowSchema.parse(request.body);
+      const rawBody: any = request.body || {};
 
       // Validate graph if nodes are present
       const validation = validateWorkflowGraph(data.nodes as any, data.edges as any);
+
+      // Phase 30 Mandatory Policy Enforcement on Workflow Creation
+      await policyEngineService.enforcePolicy({
+        workspaceId,
+        actorUserId: userId,
+        actorRole: workspaceRole,
+        actorType: isApiKey ? "API_KEY" : rawBody.aiGenerated ? "AI" : "USER",
+        action: "WORKFLOW_CREATE",
+        candidateNodes: data.nodes as any[],
+        candidateDataClassification: rawBody.dataClassification || "INTERNAL",
+        candidateTags: rawBody.tags || [],
+        candidateAiGenerated: Boolean(rawBody.aiGenerated),
+      });
 
       // Determine trigger type from first trigger node if present
       const triggerNode = data.nodes.find((n) => n.data.nodeType === "TRIGGER");
@@ -316,6 +333,21 @@ export async function workflowRoutes(server: FastifyInstance) {
         const nodesToValidate = data.nodes || (existing.versions[0]?.nodes as any) || [];
         const edgesToValidate = data.edges || (existing.versions[0]?.edges as any) || [];
 
+        // Phase 30 Mandatory Policy Enforcement on Workflow Update / AI Changes
+        const rawPatchBody: any = request.body || {};
+        await policyEngineService.enforcePolicy({
+          workspaceId,
+          actorUserId: userId,
+          actorRole: request.authUser!.workspaceRole,
+          actorType: rawPatchBody.aiGenerated ? "AI" : request.authUser!.isApiKey ? "API_KEY" : "USER",
+          action: rawPatchBody.aiGenerated ? "AI_WORKFLOW_CHANGE" : "WORKFLOW_UPDATE",
+          workflowId: existing.id,
+          candidateNodes: nodesToValidate,
+          candidateDataClassification: rawPatchBody.dataClassification || existing.dataClassification,
+          candidateTags: rawPatchBody.tags || existing.tags,
+          candidateAiGenerated: Boolean(rawPatchBody.aiGenerated ?? existing.aiGenerated),
+        });
+
         validation = validateWorkflowGraph(nodesToValidate, edgesToValidate) as any;
 
         const triggerNode = nodesToValidate.find((n: any) => n.data?.nodeType === "TRIGGER");
@@ -337,6 +369,12 @@ export async function workflowRoutes(server: FastifyInstance) {
               isValid: validation.isValid,
             },
           });
+          // Invalidate prior approvals bound to older workflow versions
+          await governanceApprovalService.invalidateApprovalsForChangedWorkflow(
+            workspaceId,
+            existing.id,
+            `New workflow version v${newVerNum} created`
+          );
         } else {
           await prisma.workflowVersion.upsert({
             where: {
@@ -360,7 +398,15 @@ export async function workflowRoutes(server: FastifyInstance) {
               isValid: validation.isValid,
             },
           });
+          await governanceApprovalService.invalidateApprovalsForChangedWorkflow(
+            workspaceId,
+            existing.id,
+            "Workflow graph modified after approval"
+          );
         }
+
+        // Refresh deterministic risk evaluation
+        workflowRiskService.evaluateAndPersistForWorkflow(workspaceId, existing.id).catch(() => {});
 
         // Invalidate stale reviews if graph content changed
         const newHash = computeGraphHash(nodesToValidate, edgesToValidate);
@@ -398,6 +444,16 @@ export async function workflowRoutes(server: FastifyInstance) {
             statusCode: 400,
           });
         }
+
+        await policyEngineService.enforcePolicy({
+          workspaceId,
+          actorUserId: userId,
+          actorRole: request.authUser!.workspaceRole,
+          actorType: request.authUser!.isApiKey ? "API_KEY" : "USER",
+          action: "WORKFLOW_ACTIVATE",
+          workflowId: existing.id,
+          workflowVersionId: existing.versions[0]?.id,
+        });
       }
 
       const updated = await prisma.workflow.update({
@@ -460,6 +516,15 @@ export async function workflowRoutes(server: FastifyInstance) {
           statusCode: 404,
         });
       }
+
+      await policyEngineService.enforcePolicy({
+        workspaceId,
+        actorUserId: request.authUser!.id,
+        actorRole: request.authUser!.workspaceRole,
+        actorType: request.authUser!.isApiKey ? "API_KEY" : "USER",
+        action: "WORKFLOW_ARCHIVE",
+        workflowId: workflow.id,
+      });
 
       await prisma.workflow.delete({
         where: { id: workflow.id },
@@ -626,6 +691,16 @@ export async function workflowRoutes(server: FastifyInstance) {
             statusCode: 403,
           });
         }
+
+        await policyEngineService.enforcePolicy({
+          workspaceId,
+          actorUserId: request.authUser!.id,
+          actorRole: request.authUser!.workspaceRole,
+          actorType: request.authUser!.isApiKey ? "API_KEY" : "USER",
+          action: "WORKFLOW_ACTIVATE",
+          workflowId: workflow.id,
+          workflowVersionId: workflow.versions[0]?.id,
+        });
       }
 
       const updated = await prisma.workflow.update({
@@ -737,6 +812,18 @@ export async function workflowRoutes(server: FastifyInstance) {
       }
 
       const correlationId = `test_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+
+      await policyEngineService.enforcePolicy({
+        workspaceId,
+        actorUserId: request.authUser!.id,
+        actorRole: request.authUser!.workspaceRole,
+        actorType: request.authUser!.isApiKey ? "API_KEY" : "USER",
+        action: request.authUser!.isApiKey ? "API_EXECUTE" : "MANUAL_EXECUTE",
+        workflowId: workflow.id,
+        workflowVersionId: workflow.versions[0]?.id,
+        correlationId,
+      });
+
       const triggerPayload = body.triggerPayload || {
         event: "manual.test",
         timestamp: new Date().toISOString(),

@@ -529,6 +529,85 @@ export class FlowForgeClient {
     ) => {
       return this.request<{ workflow: any }>(`/workflows/${workflowId}/stewardship`, "PATCH", data);
     },
+    // Phase 30: Enterprise Workflow Governance, Policy Engine, Approvals, Exceptions & Reports
+    overview: async () => this.request<{ data: any }>("/governance/overview"),
+    policies: {
+      list: async (params?: { category?: string; status?: string; search?: string }) => {
+        const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+        const q = new URLSearchParams(clean as any).toString();
+        return this.request<{ data: any[] }>(`/governance/policies${q ? "?" + q : ""}`);
+      },
+      get: async (policyId: string) => this.request<{ data: any }>(`/governance/policies/${policyId}`),
+      create: async (data: any) => this.request<{ data: any }>("/governance/policies", "POST", data),
+      updateDraft: async (policyId: string, data: any) =>
+        this.request<{ data: any }>(`/governance/policies/${policyId}`, "PATCH", data),
+      publish: async (policyId: string) =>
+        this.request<{ data: any }>(`/governance/policies/${policyId}/publish`, "POST"),
+      clone: async (policyId: string, data: { slug: string; name: string }) =>
+        this.request<{ data: any }>(`/governance/policies/${policyId}/clone`, "POST", data),
+      disable: async (policyId: string) =>
+        this.request<{ data: any }>(`/governance/policies/${policyId}/disable`, "POST"),
+      retire: async (policyId: string) =>
+        this.request<{ data: any }>(`/governance/policies/${policyId}/retire`, "POST"),
+      assign: async (policyId: string, data: any) =>
+        this.request<{ data: any }>(`/governance/policies/${policyId}/assign`, "POST", data),
+      compareVersions: async (policyId: string, fromVersion: number, toVersion: number) =>
+        this.request<{ data: any }>(
+          `/governance/policies/${policyId}/versions/compare?fromVersion=${fromVersion}&toVersion=${toVersion}`
+        ),
+      test: async (policyId: string, data: any) =>
+        this.request<{ data: any }>(`/governance/policies/${policyId}/test`, "POST", data),
+    },
+    evaluations: {
+      evaluateAction: async (data: any) =>
+        this.request<{ data: any }>("/governance/evaluations/evaluate", "POST", data),
+      list: async (params?: { decision?: string; workflowId?: string; action?: string; limit?: number }) => {
+        const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+        const q = new URLSearchParams(clean as any).toString();
+        return this.request<{ data: any[] }>(`/governance/evaluations${q ? "?" + q : ""}`);
+      },
+    },
+    approvals: {
+      list: async (params?: { status?: string; workflowId?: string }) => {
+        const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+        const q = new URLSearchParams(clean as any).toString();
+        return this.request<{ data: any[] }>(`/governance/approvals${q ? "?" + q : ""}`);
+      },
+      create: async (data: any) => this.request<{ data: any }>("/governance/approvals", "POST", data),
+      decide: async (requestId: string, data: { decision: "APPROVED" | "REJECTED" | "CHANGES_REQUESTED"; comment?: string }) =>
+        this.request<{ data: any }>(`/governance/approvals/${requestId}/decide`, "POST", data),
+    },
+    exceptions: {
+      list: async (params?: { status?: string; policyId?: string }) => {
+        const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+        const q = new URLSearchParams(clean as any).toString();
+        return this.request<{ data: any[] }>(`/governance/exceptions${q ? "?" + q : ""}`);
+      },
+      request: async (data: any) => this.request<{ data: any }>("/governance/exceptions", "POST", data),
+      decide: async (exceptionId: string, data: { decision: "APPROVED" | "REJECTED"; reason?: string }) =>
+        this.request<{ data: any }>(`/governance/exceptions/${exceptionId}/decide`, "POST", data),
+      revoke: async (exceptionId: string, reason?: string) =>
+        this.request<{ data: any }>(`/governance/exceptions/${exceptionId}/revoke`, "POST", { reason }),
+    },
+    risks: {
+      list: async (riskLevel?: string) =>
+        this.request<{ data: any[] }>(`/governance/risks${riskLevel ? "?riskLevel=" + riskLevel : ""}`),
+      evaluateWorkflow: async (workflowId: string, environmentType?: string) =>
+        this.request<{ data: any }>(`/governance/risks/evaluate/${workflowId}`, "POST", { environmentType }),
+    },
+    deploymentReadiness: async (releaseArtifactId?: string, environmentId?: string) => {
+      const clean = Object.fromEntries(
+        Object.entries({ releaseArtifactId, environmentId }).filter(([, v]) => v !== undefined && v !== "")
+      );
+      const q = new URLSearchParams(clean as any).toString();
+      return this.request<{ data: any }>(`/governance/deployment-readiness${q ? "?" + q : ""}`);
+    },
+    reports: {
+      list: async () => this.request<{ data: any[] }>("/governance/reports"),
+      generate: async (data: { reportType: string; format?: "JSON" | "CSV"; filters?: any }) =>
+        this.request<{ data: any }>("/governance/reports", "POST", data),
+      get: async (reportId: string) => this.request<{ data: any }>(`/governance/reports/${reportId}`),
+    },
   };
 
   public readonly reviews = {

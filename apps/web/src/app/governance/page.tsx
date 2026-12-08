@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 import { AppShell } from "../../components/layout/AppShell";
+import { GovernanceSubNav } from "../../components/governance/GovernanceSubNav";
 import {
   Shield,
   ShieldAlert,
@@ -61,6 +62,12 @@ export default function EnterpriseGovernancePage() {
     queryKey: ["governance-ownership"],
     queryFn: () => api.governance.getOwnership(),
   });
+
+  const { data: p30OverviewData } = useQuery({
+    queryKey: ["governance-p30-overview"],
+    queryFn: () => api.governance.getOverview(),
+  });
+  const p30Overview = (p30OverviewData as any)?.data;
 
   const intelligence = (ownershipData as any)?.data;
 
@@ -458,6 +465,37 @@ export default function EnterpriseGovernancePage() {
       description="Organization hierarchies, workflow stewardship, deterministic policy gates, collaborative change reviews, and operational reliability objectives."
     >
       <div className="space-y-6 pb-12">
+        <GovernanceSubNav />
+
+        {p30Overview && (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+              <p className="text-[11px] font-semibold text-slate-500">Mandatory Policies</p>
+              <p className="mt-1 text-xl font-bold text-slate-900">{p30Overview.activeMandatoryPolicies}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+              <p className="text-[11px] font-semibold text-slate-500">Advisory Policies</p>
+              <p className="mt-1 text-xl font-bold text-slate-900">{p30Overview.activeAdvisoryPolicies}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+              <p className="text-[11px] font-semibold text-slate-500">Policy Violations</p>
+              <p className="mt-1 text-xl font-bold text-red-600">{p30Overview.policyViolations}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+              <p className="text-[11px] font-semibold text-slate-500">Pending Approvals</p>
+              <p className="mt-1 text-xl font-bold text-amber-600">{p30Overview.pendingApprovals}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+              <p className="text-[11px] font-semibold text-slate-500">High-Risk Workflows</p>
+              <p className="mt-1 text-xl font-bold text-orange-600">{p30Overview.highRiskWorkflows}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+              <p className="text-[11px] font-semibold text-slate-500">Blocked Deploys</p>
+              <p className="mt-1 text-xl font-bold text-slate-900">{p30Overview.blockedDeployments}</p>
+            </div>
+          </div>
+        )}
+
         {/* Banner feedback */}
         {actionSuccess && (
           <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-800">

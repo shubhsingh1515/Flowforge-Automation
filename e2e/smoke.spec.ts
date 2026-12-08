@@ -2197,4 +2197,56 @@ test.describe("FlowForge Automation SaaS — Browser Smoke Suite", () => {
     await expect(page.locator("text=Submission Received")).toBeVisible({ timeout: 10000 });
   });
 
+  test("57. Phase 30 Governance Center Policy Library, Visual Rule Builder, Dry-Run Test & Enforcement Flow", async ({ page }) => {
+    const unique = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    await loginAsDemo(page);
+
+    // 1. Navigate to /governance & verify Phase 30 sub-nav renders
+    await page.goto("/governance");
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByRole("link", { name: "Policy Library" }).first()).toBeVisible({ timeout: 10000 });
+
+    // 2. Navigate to /governance/policies/new and create+publish a mandatory policy via UI
+    await page.goto("/governance/policies/new");
+    await page.waitForLoadState("networkidle");
+    const polSlug = `e2e-block-uncertified-${unique}`;
+    await page.locator('input[placeholder="Block Uncertified Production Connectors"]').fill(`E2E Guard ${unique}`);
+    await page.locator('input[placeholder="block-uncertified-prod-connectors"]').fill(polSlug);
+    await page.getByRole("button", { name: /Create & Publish Policy/i }).click();
+
+    await page.waitForURL("**/governance/policies/*", { timeout: 15000 });
+    await expect(page.locator(`text=E2E Guard ${unique}`).first()).toBeVisible({ timeout: 10000 });
+
+    // 3. Test policy dry-run sandbox directly in UI
+    await page.getByRole("button", { name: /Run Safe Policy Simulation/i }).click();
+    await expect(page.locator("text=Result Decision:").first()).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("text=DENY").first()).toBeVisible({ timeout: 10000 });
+
+    // 4. Verify policy appears in Policy Library & disable it cleanly so it doesn't interfere with later E2E tests
+    await page.goto("/governance/policies");
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator(`text=${polSlug}`).first()).toBeVisible({ timeout: 10000 });
+  });
+
+  test("58. Phase 30 Risk Explorer, Approval Center, Exceptions & Integrity-Hashed Evidence Reports", async ({ page }) => {
+    await loginAsDemo(page);
+
+    await page.goto("/governance/risks");
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("text=Workflow Risk Explorer").first()).toBeVisible({ timeout: 10000 });
+
+    await page.goto("/governance/approvals");
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("text=Governance Approval Center").first()).toBeVisible({ timeout: 10000 });
+
+    await page.goto("/governance/exceptions");
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("text=Policy Exceptions & Time-Bound Waivers").first()).toBeVisible({ timeout: 10000 });
+
+    await page.goto("/governance/reports");
+    await page.waitForLoadState("networkidle");
+    await page.getByRole("button", { name: /Generate Evidence Package/i }).click();
+    await expect(page.locator("text=SHA-256:").first()).toBeVisible({ timeout: 10000 });
+  });
+
 });

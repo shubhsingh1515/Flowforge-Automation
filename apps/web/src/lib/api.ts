@@ -400,6 +400,73 @@ export const api = {
     getOwnership: () => request<{ data: any }>("/governance/ownership-intelligence"),
     updateStewardship: (workflowId: string, body: any) =>
       request<{ data: any }>(`/workflows/${workflowId}/stewardship`, { method: "PATCH", body: JSON.stringify(body) }),
+    // Phase 30: Policy Engine, Approvals, Exceptions, Risks, Deployment Readiness & Reports
+    getOverview: () => request<{ data: any }>("/governance/overview"),
+    listPolicies: (params?: { category?: string; status?: string; search?: string }) => {
+      const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+      const q = new URLSearchParams(clean as any).toString();
+      return request<{ data: any[] }>(`/governance/policies${q ? "?" + q : ""}`);
+    },
+    getPolicyById: (id: string) => request<{ data: any }>(`/governance/policies/${id}`),
+    createPolicy: (body: any) => request<{ data: any }>("/governance/policies", { method: "POST", body: JSON.stringify(body) }),
+    updatePolicyDraft: (id: string, body: any) =>
+      request<{ data: any }>(`/governance/policies/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+    publishPolicy: (id: string) => request<{ data: any }>(`/governance/policies/${id}/publish`, { method: "POST" }),
+    clonePolicy: (id: string, body: { slug: string; name: string }) =>
+      request<{ data: any }>(`/governance/policies/${id}/clone`, { method: "POST", body: JSON.stringify(body) }),
+    disablePolicy: (id: string) => request<{ data: any }>(`/governance/policies/${id}/disable`, { method: "POST" }),
+    retirePolicy: (id: string) => request<{ data: any }>(`/governance/policies/${id}/retire`, { method: "POST" }),
+    assignPolicy: (id: string, body: any) =>
+      request<{ data: any }>(`/governance/policies/${id}/assign`, { method: "POST", body: JSON.stringify(body) }),
+    comparePolicyVersions: (id: string, fromVersion: number, toVersion: number) =>
+      request<{ data: any }>(`/governance/policies/${id}/versions/compare?fromVersion=${fromVersion}&toVersion=${toVersion}`),
+    testPolicy: (id: string, body: any) =>
+      request<{ data: any }>(`/governance/policies/${id}/test`, { method: "POST", body: JSON.stringify(body) }),
+    evaluateAction: (body: any) =>
+      request<{ data: any }>("/governance/evaluations/evaluate", { method: "POST", body: JSON.stringify(body) }),
+    listEvaluations: (params?: { decision?: string; workflowId?: string; action?: string; limit?: number }) => {
+      const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+      const q = new URLSearchParams(clean as any).toString();
+      return request<{ data: any[] }>(`/governance/evaluations${q ? "?" + q : ""}`);
+    },
+    listApprovalRequests: (params?: { status?: string; workflowId?: string }) => {
+      const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+      const q = new URLSearchParams(clean as any).toString();
+      return request<{ data: any[] }>(`/governance/approvals${q ? "?" + q : ""}`);
+    },
+    createApprovalRequest: (body: any) =>
+      request<{ data: any }>("/governance/approvals", { method: "POST", body: JSON.stringify(body) }),
+    decideApprovalRequest: (id: string, body: any) =>
+      request<{ data: any }>(`/governance/approvals/${id}/decide`, { method: "POST", body: JSON.stringify(body) }),
+    listExceptions: (params?: { status?: string; policyId?: string }) => {
+      const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+      const q = new URLSearchParams(clean as any).toString();
+      return request<{ data: any[] }>(`/governance/exceptions${q ? "?" + q : ""}`);
+    },
+    requestException: (body: any) =>
+      request<{ data: any }>("/governance/exceptions", { method: "POST", body: JSON.stringify(body) }),
+    decideException: (id: string, body: any) =>
+      request<{ data: any }>(`/governance/exceptions/${id}/decide`, { method: "POST", body: JSON.stringify(body) }),
+    revokeException: (id: string, reason?: string) =>
+      request<{ data: any }>(`/governance/exceptions/${id}/revoke`, { method: "POST", body: JSON.stringify({ reason }) }),
+    listRisks: (riskLevel?: string) =>
+      request<{ data: any[] }>(`/governance/risks${riskLevel ? "?riskLevel=" + riskLevel : ""}`),
+    evaluateWorkflowRisk: (workflowId: string, environmentType?: string) =>
+      request<{ data: any }>(`/governance/risks/evaluate/${workflowId}`, {
+        method: "POST",
+        body: JSON.stringify({ environmentType }),
+      }),
+    getDeploymentReadiness: (releaseArtifactId?: string, environmentId?: string) => {
+      const clean = Object.fromEntries(
+        Object.entries({ releaseArtifactId, environmentId }).filter(([, v]) => v !== undefined && v !== "")
+      );
+      const q = new URLSearchParams(clean as any).toString();
+      return request<{ data: any }>(`/governance/deployment-readiness${q ? "?" + q : ""}`);
+    },
+    listReports: () => request<{ data: any[] }>("/governance/reports"),
+    generateReport: (body: { reportType: string; format?: "JSON" | "CSV"; filters?: any }) =>
+      request<{ data: any }>("/governance/reports", { method: "POST", body: JSON.stringify(body) }),
+    getReport: (id: string) => request<{ data: any }>(`/governance/reports/${id}`),
   },
 
   // Phase 9: Customer Data Rights & Retention
