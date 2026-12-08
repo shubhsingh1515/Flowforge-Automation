@@ -28,4 +28,5 @@ export * from "./customer-operations-p25.js";
 export * from "./revenue-intelligence-p26.js";
 export * from "./account-planning-p27.js";
 export * from "./customer-experience-p28.js";
+export * from "./customer-portal-p29.js";
 

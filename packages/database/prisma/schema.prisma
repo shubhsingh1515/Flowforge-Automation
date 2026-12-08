@@ -239,6 +239,25 @@ model Workspace {
   customerExperienceIssueFeedbacks CustomerExperienceIssueFeedback[]
   customerExperienceActionPlans  CustomerExperienceActionPlan[]
   customerExperienceMetricEvaluations CustomerExperienceMetricEvaluation[]
+  // Phase 29: Enterprise Customer Portal & External Collaboration
+  customerPortals                CustomerPortal[]
+  externalCustomerIdentities     ExternalCustomerIdentity[]
+  externalCustomerMemberships   ExternalCustomerMembership[]
+  externalCustomerInvitations   ExternalCustomerInvitation[]
+  externalCustomerSessions      ExternalCustomerSession[]
+  portalAnnouncements            CustomerPortalAnnouncement[]
+  portalNotifications            CustomerPortalNotification[]
+  customerRequestForms           CustomerRequestForm[]
+  customerRequestFormVersions    CustomerRequestFormVersion[]
+  customerWorkflowRequests       CustomerWorkflowRequest[]
+  portalIssueComments            CustomerPortalIssueComment[]
+  portalDocuments                CustomerPortalDocument[]
+  portalDocumentAccesses         CustomerPortalDocumentAccess[]
+  portalResourceShares           CustomerPortalResourceShare[]
+  portalCollaborationComments    CustomerStrategicCollaborationComment[]
+  customerEmbedConfigs           CustomerEmbedConfig[]
+  customerEmbedTokens            CustomerEmbedToken[]
+  portalAnalyticsEvents          CustomerPortalAnalyticsEvent[]
 
   @@map("workspaces")
 }
@@ -296,6 +315,9 @@ model Workflow {
   simulationScenarios    WorkflowSimulationScenario[]
   simulationRuns         WorkflowSimulationRun[]
   optimizationCandidates WorkflowOptimizationCandidate[]
+  // Phase 29
+  customerRequestForms     CustomerRequestForm[]
+  customerWorkflowRequests CustomerWorkflowRequest[]
 
   @@index([workspaceId, status])
   @@index([workspaceId, createdAt])
@@ -459,6 +481,7 @@ model WorkflowExecution {
   version   WorkflowVersion?        @relation(fields: [versionId], references: [id], onDelete: SetNull)
   steps     WorkflowStepExecution[]
   approvals WorkflowApproval[]
+  customerWorkflowRequest CustomerWorkflowRequest?
 
   @@index([workflowId, status])
   @@index([workflowId, createdAt])
@@ -2915,6 +2938,16 @@ model CustomerAccount {
   surveyResponses              CustomerSurveyResponse[]
   experienceIssues             CustomerExperienceIssue[]
   experienceMetricEvaluations  CustomerExperienceMetricEvaluation[]
+  // Phase 29
+  externalMemberships          ExternalCustomerMembership[]
+  externalInvitations          ExternalCustomerInvitation[]
+  portalAnnouncements          CustomerPortalAnnouncement[]
+  portalNotifications          CustomerPortalNotification[]
+  workflowRequests             CustomerWorkflowRequest[]
+  portalDocuments              CustomerPortalDocument[]
+  portalResourceShares         CustomerPortalResourceShare[]
+  portalCollaborationComments  CustomerStrategicCollaborationComment[]
+  portalAnalyticsEvents        CustomerPortalAnalyticsEvent[]
 
   @@unique([workspaceId, slug])
   @@index([workspaceId, lifecycleState])
@@ -4061,6 +4094,7 @@ model CustomerExperienceIssue {
   customerAccount     CustomerAccount?                  @relation(fields: [customerAccountId], references: [id], onDelete: SetNull)
   feedbackLinks       CustomerExperienceIssueFeedback[]
   actionPlans         CustomerExperienceActionPlan[]
+  portalComments      CustomerPortalIssueComment[]
 
   @@unique([workspaceId, issueNumber])
   @@index([workspaceId, status, severity])
@@ -4137,4 +4171,490 @@ model CustomerExperienceMetricEvaluation {
   @@index([workspaceId, metricType, evaluationWindow])
   @@index([workspaceId, customerAccountId])
   @@map("customer_experience_metric_evaluations")
+}
+
+
+// ==========================================
+// Phase 29: Enterprise Customer Portal, Self-Service Experiences & External Collaboration
+// ==========================================
+
+model CustomerPortal {
+  id                      String    @id @default(uuid())
+  workspaceId             String
+  slug                    String
+  name                    String
+  description             String?
+  status                  String    @default("ACTIVE") // DRAFT, ACTIVE, MAINTENANCE, ARCHIVED
+  maintenanceMode         Boolean   @default(false)
+  maintenanceMessage      String?
+  customDomain            String?   @unique
+  domainVerificationToken String?
+  domainStatus            String    @default("NONE") // NONE, PENDING_DNS_RECORD, DNS_VERIFIED, VERIFICATION_FAILED
+  domainVerifiedAt        DateTime?
+  tlsStatus               String    @default("NOT_CONFIGURED") // NOT_CONFIGURED, PROVISIONING_REQUIRED, ACTIVE_EXTERNAL_PROXY
+  brandingConfig          Json      @default("{}") // { logoUrl, faviconUrl, primaryColor, accentColor, heroBannerColor, headerTitle, welcomeTitle, welcomeSubtitle, supportHours, supportEmail, supportUrl, footerText, showQuickFeedbackWidget }
+  navigationConfig        Json      @default("{}") // { visibleSections: string[], customLinks: [{ label, href, icon }] }
+  visibilityConfig        Json      @default("{}") // { allowFeedback, allowSurveys, allowIssues, allowDocuments, allowContracts, allowObjectives, allowReviews, allowExecutions, allowRequests, minFeedbackAggregateSample }
+  accessPolicy            Json      @default("{}") // { allowSelfRegistration, requireEmailVerification, mfaPolicy, sessionTimeoutHours, allowedDomains }
+  defaultLocale           String    @default("en-US")
+  defaultTimezone         String    @default("UTC")
+  createdByUserId         String?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  workspace               Workspace                              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  memberships             ExternalCustomerMembership[]
+  invitations             ExternalCustomerInvitation[]
+  sessions                ExternalCustomerSession[]
+  announcements           CustomerPortalAnnouncement[]
+  notifications           CustomerPortalNotification[]
+  requestForms            CustomerRequestForm[]
+  workflowRequests        CustomerWorkflowRequest[]
+  documents               CustomerPortalDocument[]
+  resourceShares          CustomerPortalResourceShare[]
+  collaborationComments   CustomerStrategicCollaborationComment[]
+  embedConfigs            CustomerEmbedConfig[]
+  embedTokens             CustomerEmbedToken[]
+  analyticsEvents         CustomerPortalAnalyticsEvent[]
+
+  @@unique([workspaceId, slug])
+  @@index([workspaceId, status])
+  @@map("customer_portals")
+}
+
+model ExternalCustomerIdentity {
+  id                    String    @id @default(uuid())
+  workspaceId           String
+  email                 String
+  name                  String
+  passwordHash          String?
+  avatarUrl             String?
+  locale                String    @default("en-US")
+  timezone              String    @default("UTC")
+  emailVerified         Boolean   @default(false)
+  verificationTokenHash String?
+  resetTokenHash        String?
+  resetTokenExpiresAt   DateTime?
+  status                String    @default("ACTIVE") // ACTIVE, SUSPENDED, DEACTIVATED
+  mfaEnabled            Boolean   @default(false)
+  failedLoginAttempts   Int       @default(0)
+  lockedUntil           DateTime?
+  lastLoginAt           DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  workspace             Workspace                   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  memberships           ExternalCustomerMembership[]
+  sessions              ExternalCustomerSession[]
+  workflowRequests      CustomerWorkflowRequest[]
+
+  @@unique([workspaceId, email])
+  @@index([workspaceId, status])
+  @@map("external_customer_identities")
+}
+
+model ExternalCustomerMembership {
+  id                String    @id @default(uuid())
+  workspaceId       String
+  portalId          String
+  customerAccountId String
+  identityId        String
+  role              String    @default("CUSTOMER_MEMBER") // CUSTOMER_OWNER, CUSTOMER_ADMIN, CUSTOMER_MEMBER, CUSTOMER_VIEWER, CUSTOMER_BILLING_CONTACT, CUSTOMER_TECHNICAL_CONTACT
+  customPermissions Json      @default("[]") // Explicit string[] overrides or additions
+  status            String    @default("ACTIVE") // ACTIVE, SUSPENDED, REVOKED
+  suspendedReason   String?
+  invitedByUserId   String?
+  lastAccessedAt    DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  workspace         Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  portal            CustomerPortal           @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  customerAccount   CustomerAccount          @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+  identity          ExternalCustomerIdentity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@unique([portalId, customerAccountId, identityId])
+  @@index([workspaceId, portalId, status])
+  @@index([workspaceId, identityId])
+  @@map("external_customer_memberships")
+}
+
+model ExternalCustomerInvitation {
+  id                String    @id @default(uuid())
+  workspaceId       String
+  portalId          String
+  customerAccountId String
+  email             String
+  name              String?
+  role              String    @default("CUSTOMER_MEMBER")
+  customPermissions Json      @default("[]")
+  tokenHash         String    @unique
+  status            String    @default("PENDING") // PENDING, ACCEPTED, REVOKED, EXPIRED
+  expiresAt         DateTime
+  acceptedAt        DateTime?
+  acceptedById      String?
+  revokedAt         DateTime?
+  revokedByUserId   String?
+  invitedByUserId   String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  workspace         Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  portal            CustomerPortal  @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  customerAccount   CustomerAccount @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, portalId, email, status])
+  @@map("external_customer_invitations")
+}
+
+model ExternalCustomerSession {
+  id          String    @id @default(uuid())
+  workspaceId String
+  portalId    String
+  identityId  String
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  ipAddress   String?
+  userAgent   String?
+  lastSeenAt  DateTime  @default(now())
+  createdAt   DateTime  @default(now())
+
+  workspace   Workspace                @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  portal      CustomerPortal           @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  identity    ExternalCustomerIdentity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, identityId, revokedAt])
+  @@index([expiresAt])
+  @@map("external_customer_sessions")
+}
+
+model CustomerPortalAnnouncement {
+  id                String           @id @default(uuid())
+  workspaceId       String
+  portalId          String
+  customerAccountId String?
+  title             String
+  body              String
+  category          String           @default("UPDATE") // UPDATE, MAINTENANCE, RELEASE, ONBOARDING
+  isPublished       Boolean          @default(true)
+  publishedAt       DateTime?        @default(now())
+  expiresAt         DateTime?
+  createdByUserId   String?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  workspace         Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  portal            CustomerPortal   @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  customerAccount   CustomerAccount? @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, portalId, isPublished])
+  @@map("customer_portal_announcements")
+}
+
+model CustomerPortalNotification {
+  id                String          @id @default(uuid())
+  workspaceId       String
+  portalId          String
+  customerAccountId String
+  identityId        String?
+  type              String          // WORKFLOW_UPDATE, ISSUE_UPDATE, SURVEY_INVITE, TASK_ASSIGNED, DOCUMENT_SHARED, REVIEW_SCHEDULED, SYSTEM
+  title             String
+  message           String
+  link              String?
+  metadata          Json            @default("{}")
+  read              Boolean         @default(false)
+  readAt            DateTime?
+  idempotencyKey    String?
+  createdAt         DateTime        @default(now())
+
+  workspace         Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  portal            CustomerPortal  @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  customerAccount   CustomerAccount @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, idempotencyKey])
+  @@index([workspaceId, portalId, customerAccountId, read])
+  @@map("customer_portal_notifications")
+}
+
+model CustomerRequestForm {
+  id                   String                       @id @default(uuid())
+  workspaceId          String
+  portalId             String
+  workflowId           String
+  slug                 String
+  name                 String
+  description          String?
+  category             String                       @default("GENERAL")
+  status               String                       @default("DRAFT") // DRAFT, PUBLISHED, ARCHIVED
+  publishedVersionId   String?
+  currentVersionNumber Int                          @default(1)
+  allowedAccountIds    Json                         @default("[]") // Empty = all portal accounts with share/access
+  maxSubmissionsPerDay Int                          @default(50)
+  requireApproval      Boolean                      @default(false)
+  createdByUserId      String?
+  createdAt            DateTime                     @default(now())
+  updatedAt            DateTime                     @updatedAt
+
+  workspace            Workspace                    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  portal               CustomerPortal               @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  workflow             Workflow                     @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  versions             CustomerRequestFormVersion[]
+  requests             CustomerWorkflowRequest[]
+
+  @@unique([portalId, slug])
+  @@index([workspaceId, portalId, status])
+  @@map("customer_request_forms")
+}
+
+model CustomerRequestFormVersion {
+  id                   String                    @id @default(uuid())
+  workspaceId          String
+  formId               String
+  versionNumber        Int
+  isPublished          Boolean                   @default(false)
+  publishedAt          DateTime?
+  publishedByUserId    String?
+  title                String
+  description          String?
+  submitButtonLabel    String                    @default("Submit Request")
+  fieldsJson           Json                      // [{ key, label, type, required, placeholder, helpText, options, validation }]
+  fileUploadConfig     Json                      @default("{}") // { enabled, maxFiles, maxFileSizeBytes, allowedMimeTypes }
+  executionProjection  Json                      @default("{}") // { exposeOutputKeys: string[], hideErrorDetails: boolean, stageLabels: string[] }
+  createdAt            DateTime                  @default(now())
+
+  workspace            Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  form                 CustomerRequestForm       @relation(fields: [formId], references: [id], onDelete: Cascade)
+  requests             CustomerWorkflowRequest[]
+
+  @@unique([formId, versionNumber])
+  @@map("customer_request_form_versions")
+}
+
+model CustomerWorkflowRequest {
+  id                    String                     @id @default(uuid())
+  workspaceId           String
+  portalId              String
+  customerAccountId     String
+  formId                String
+  formVersionId         String
+  workflowId            String
+  workflowExecutionId   String?                    @unique
+  submittedByIdentityId String?
+  referenceNumber       String
+  title                 String
+  status                String                     @default("SUBMITTED") // SUBMITTED, ACCEPTED, QUEUED, RUNNING, WAITING_FOR_INPUT, SUCCEEDED, FAILED, CANCELLED
+  submittedPayload      Json                       @default("{}")
+  attachmentDocumentIds Json                       @default("[]")
+  safeOutputSummary     Json?                      // Only explicitly projected & redacted summary fields
+  safeErrorMessage      String?
+  idempotencyKey        String?
+  submittedAt           DateTime                   @default(now())
+  completedAt           DateTime?
+  updatedAt             DateTime                   @updatedAt
+
+  workspace             Workspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  portal                CustomerPortal             @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  customerAccount       CustomerAccount            @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+  form                  CustomerRequestForm        @relation(fields: [formId], references: [id], onDelete: Cascade)
+  formVersion           CustomerRequestFormVersion @relation(fields: [formVersionId], references: [id], onDelete: Cascade)
+  workflow              Workflow                   @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  workflowExecution     WorkflowExecution?         @relation(fields: [workflowExecutionId], references: [id], onDelete: SetNull)
+  submittedByIdentity   ExternalCustomerIdentity?  @relation(fields: [submittedByIdentityId], references: [id], onDelete: SetNull)
+
+  @@unique([workspaceId, referenceNumber])
+  @@unique([workspaceId, customerAccountId, idempotencyKey])
+  @@index([workspaceId, portalId, customerAccountId, status])
+  @@map("customer_workflow_requests")
+}
+
+model CustomerPortalIssueComment {
+  id           String                  @id @default(uuid())
+  workspaceId  String
+  issueId      String
+  portalId     String?
+  visibility   String                  @default("EXTERNAL") // EXTERNAL, INTERNAL
+  authorType   String                  // EXTERNAL_CUSTOMER, INTERNAL_USER
+  authorId     String
+  authorName   String
+  body         String
+  isReopenNote Boolean                 @default(false)
+  createdAt    DateTime                @default(now())
+
+  workspace    Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  issue        CustomerExperienceIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, issueId, visibility])
+  @@map("customer_portal_issue_comments")
+}
+
+model CustomerPortalDocument {
+  id                  String                         @id @default(uuid())
+  workspaceId         String
+  portalId            String?
+  customerAccountId   String
+  title               String
+  description         String?
+  category            String                         @default("DELIVERABLE") // CONTRACT, REPORT, ONBOARDING, DELIVERABLE, INPUT_FILE
+  fileName            String
+  mimeType            String
+  sizeBytes           Int
+  checksumSha256      String
+  contentBase64       String
+  scanStatus          String                         @default("CLEAN") // CLEAN, PENDING_SCAN, QUARANTINED
+  uploadedByType      String                         @default("INTERNAL_USER") // INTERNAL_USER, EXTERNAL_CUSTOMER
+  uploadedById        String?
+  uploadedByName      String?
+  relatedEntityType   String?                        // CONTRACT, REQUEST, ISSUE, OBJECTIVE, REVIEW
+  relatedEntityId     String?
+  expiresAt           DateTime?
+  revokedAt           DateTime?
+  revokedByUserId     String?
+  legalHold           Boolean                        @default(false)
+  downloadCount       Int                            @default(0)
+  createdAt           DateTime                       @default(now())
+  updatedAt           DateTime                       @updatedAt
+
+  workspace           Workspace                      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  portal              CustomerPortal?                @relation(fields: [portalId], references: [id], onDelete: SetNull)
+  customerAccount     CustomerAccount                @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+  accessTokens        CustomerPortalDocumentAccess[]
+
+  @@index([workspaceId, customerAccountId, category])
+  @@map("customer_portal_documents")
+}
+
+model CustomerPortalDocumentAccess {
+  id                String                 @id @default(uuid())
+  workspaceId       String
+  documentId        String
+  customerAccountId String
+  tokenHash         String                 @unique
+  issuedToType      String
+  issuedToId        String
+  expiresAt         DateTime
+  consumedAt        DateTime?
+  createdAt         DateTime               @default(now())
+
+  workspace         Workspace              @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  document          CustomerPortalDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, documentId])
+  @@map("customer_portal_document_accesses")
+}
+
+model CustomerPortalResourceShare {
+  id                   String          @id @default(uuid())
+  workspaceId          String
+  portalId             String
+  customerAccountId    String
+  resourceType         String          // CONTRACT, OBJECTIVE, INITIATIVE, EXECUTIVE_REVIEW, WORKFLOW, METRIC, SURVEY
+  resourceId           String
+  accessLevel          String          @default("VIEW") // VIEW, COMMENT, INTERACT
+  isActive             Boolean         @default(true)
+  externalNotesAllowed Boolean         @default(true)
+  sharedByUserId       String?
+  expiresAt            DateTime?
+  revokedAt            DateTime?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  workspace            Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  portal               CustomerPortal  @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  customerAccount      CustomerAccount @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([portalId, customerAccountId, resourceType, resourceId])
+  @@index([workspaceId, portalId, customerAccountId, resourceType, isActive])
+  @@map("customer_portal_resource_shares")
+}
+
+model CustomerStrategicCollaborationComment {
+  id                String          @id @default(uuid())
+  workspaceId       String
+  portalId          String
+  customerAccountId String
+  resourceType      String          // OBJECTIVE, INITIATIVE, EXECUTIVE_REVIEW
+  resourceId        String
+  visibility        String          @default("EXTERNAL") // EXTERNAL, INTERNAL
+  authorType        String          // EXTERNAL_CUSTOMER, INTERNAL_USER
+  authorId          String
+  authorName        String
+  body              String
+  evidenceUrl       String?
+  createdAt         DateTime        @default(now())
+
+  workspace         Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  portal            CustomerPortal  @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  customerAccount   CustomerAccount @relation(fields: [customerAccountId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, resourceType, resourceId, visibility])
+  @@map("customer_strategic_collaboration_comments")
+}
+
+model CustomerEmbedConfig {
+  id              String               @id @default(uuid())
+  workspaceId     String
+  portalId        String
+  name            String
+  widgetType      String               // WORKFLOW_REQUEST, EXECUTION_STATUS, FEEDBACK_FORM, SURVEY, ACTIVITY_SUMMARY, ISSUE_SUBMIT
+  targetResourceId String?
+  allowedOrigins  String[]             @default([])
+  themeConfig     Json                 @default("{}")
+  isActive        Boolean              @default(true)
+  rateLimitPerMin Int                  @default(60)
+  createdByUserId String?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  workspace       Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  portal          CustomerPortal       @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  tokens          CustomerEmbedToken[]
+
+  @@index([workspaceId, portalId, isActive])
+  @@map("customer_embed_configs")
+}
+
+model CustomerEmbedToken {
+  id                String              @id @default(uuid())
+  workspaceId       String
+  portalId          String
+  embedConfigId     String
+  customerAccountId String
+  tokenHash         String              @unique
+  scopedResourceId  String?
+  allowedOrigins    String[]            @default([])
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  revokedByUserId   String?
+  issuedByUserId    String?
+  lastUsedAt        DateTime?
+  createdAt         DateTime            @default(now())
+
+  workspace         Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  portal            CustomerPortal      @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  embedConfig       CustomerEmbedConfig @relation(fields: [embedConfigId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, embedConfigId, revokedAt])
+  @@map("customer_embed_tokens")
+}
+
+model CustomerPortalAnalyticsEvent {
+  id                String           @id @default(uuid())
+  workspaceId       String
+  portalId          String
+  customerAccountId String?
+  identityId        String?
+  eventType         String           // PORTAL_VIEW, LOGIN_SUCCESS, LOGIN_FAILURE, REQUEST_SUBMITTED, DOCUMENT_DOWNLOADED, DOCUMENT_UPLOADED, ISSUE_COMMENTED, SURVEY_SUBMITTED, FEEDBACK_SUBMITTED, EMBED_RENDERED
+  resourceType      String?
+  resourceId        String?
+  metadata          Json             @default("{}")
+  occurredAt        DateTime         @default(now())
+
+  workspace         Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  portal            CustomerPortal   @relation(fields: [portalId], references: [id], onDelete: Cascade)
+  customerAccount   CustomerAccount? @relation(fields: [customerAccountId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, portalId, occurredAt])
+  @@index([workspaceId, portalId, eventType])
+  @@map("customer_portal_analytics_events")
 }

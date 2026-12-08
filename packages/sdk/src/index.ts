@@ -1656,6 +1656,69 @@ export class FlowForgeClient {
     },
   };
 
+  // Phase 29: Enterprise Customer Portal & External Collaboration (Admin + External)
+  public customerPortals = {
+    list: async () => this.request<any>("/customer-portals"),
+    create: async (data: any) => this.request<any>("/customer-portals", "POST", data),
+    get: async (portalId: string) => this.request<any>(`/customer-portals/${portalId}`),
+    update: async (portalId: string, data: any) => this.request<any>(`/customer-portals/${portalId}`, "PATCH", data),
+    verifyDomain: async (portalId: string) => this.request<any>(`/customer-portals/${portalId}/domain/verify`, "POST"),
+    listAnnouncements: async (portalId: string) =>
+      this.request<any>(`/customer-portals/${portalId}/announcements`),
+    createAnnouncement: async (portalId: string, data: any) =>
+      this.request<any>(`/customer-portals/${portalId}/announcements`, "POST", data),
+    inviteMember: async (portalId: string, data: any) =>
+      this.request<any>(`/customer-portals/${portalId}/invitations`, "POST", data),
+    listInvitations: async (portalId: string) =>
+      this.request<any>(`/customer-portals/${portalId}/invitations`),
+    revokeInvitation: async (portalId: string, invitationId: string) =>
+      this.request<any>(`/customer-portals/${portalId}/invitations/${invitationId}/revoke`, "POST"),
+    listMembers: async (portalId: string, customerAccountId?: string) =>
+      this.request<any>(
+        `/customer-portals/${portalId}/members${customerAccountId ? "?customerAccountId=" + customerAccountId : ""}`
+      ),
+    updateMember: async (portalId: string, membershipId: string, data: any) =>
+      this.request<any>(`/customer-portals/${portalId}/members/${membershipId}`, "PATCH", data),
+    shareResource: async (portalId: string, data: any) =>
+      this.request<any>(`/customer-portals/${portalId}/resource-shares`, "POST", data),
+    revokeShare: async (portalId: string, shareId: string) =>
+      this.request<any>(`/customer-portals/${portalId}/resource-shares/${shareId}/revoke`, "POST"),
+    listRequestForms: async (portalId: string) =>
+      this.request<any>(`/customer-portals/${portalId}/request-forms`),
+    createRequestForm: async (portalId: string, data: any) =>
+      this.request<any>(`/customer-portals/${portalId}/request-forms`, "POST", data),
+    uploadDocument: async (portalId: string, data: any) =>
+      this.request<any>(`/customer-portals/${portalId}/documents`, "POST", data),
+    createEmbedConfig: async (portalId: string, data: any) =>
+      this.request<any>(`/customer-portals/${portalId}/embeds`, "POST", data),
+    issueEmbedToken: async (portalId: string, data: any) =>
+      this.request<any>(`/customer-portals/${portalId}/embed-tokens`, "POST", data),
+    revokeEmbedToken: async (portalId: string, tokenId: string) =>
+      this.request<any>(`/customer-portals/${portalId}/embed-tokens/${tokenId}/revoke`, "POST"),
+    analytics: async (portalId?: string, windowDays = 30) => {
+      const q = new URLSearchParams({
+        ...(portalId ? { portalId } : {}),
+        windowDays: String(windowDays),
+      }).toString();
+      return this.request<any>(`/customer-portal-analytics?${q}`);
+    },
+  };
+
+  public externalCustomers = {
+    getPublicPortal: async (slug: string) => this.request<any>(`/customer-portal/public/${slug}`),
+    acceptInvitation: async (data: any) => this.request<any>("/external-customers/accept-invitation", "POST", data),
+    login: async (data: any) => this.request<any>("/external-customers/login", "POST", data),
+    me: async () => this.request<any>("/external-customers/me"),
+    overview: async () => this.request<any>("/customer-portal/overview"),
+    submitRequest: async (data: any) => this.request<any>("/customer-portal/requests", "POST", data),
+    listRequests: async () => this.request<any>("/customer-portal/requests"),
+    submitFeedback: async (data: any) => this.request<any>("/customer-portal/feedback", "POST", data),
+    listIssues: async () => this.request<any>("/customer-portal/issues"),
+    addIssueComment: async (issueId: string, data: any) =>
+      this.request<any>(`/customer-portal/issues/${issueId}/comments`, "POST", data),
+    listCollaboration: async () => this.request<any>("/customer-portal/collaboration"),
+  };
+
 }
 
 export * from "@flowforge/connector-sdk";

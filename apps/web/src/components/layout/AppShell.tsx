@@ -189,6 +189,7 @@ export function AppShell({ children, title, description, action }: AppShellProps
         { label: "Revenue Intelligence", href: "/revenue", icon: DollarSign, badge: "P26" },
         { label: "Account Planning", href: "/account-planning", icon: Target, badge: "P27" },
         { label: "Customer Experience", href: "/customer-experience", icon: HeartHandshake, badge: "P28" },
+        { label: "Customer Portals", href: "/settings/customer-portals", icon: ExternalLink, badge: "P29" },
         { label: "Analytics", href: "/analytics", icon: BarChart3 },
       ],
     },

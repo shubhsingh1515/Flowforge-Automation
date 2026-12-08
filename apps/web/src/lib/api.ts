@@ -47,6 +47,36 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   return data as T;
 }
 
+export function getPortalApiBase() {
+  return API_BASE;
+}
+
+async function portalRequest<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const token = typeof window !== "undefined" ? localStorage.getItem("flowforge_portal_token") : null;
+  const headers: Record<string, string> = {
+    ...(options.body ? { "Content-Type": "application/json" } : {}),
+    ...(options.headers as Record<string, string>),
+  };
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  const cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
+  const res = await fetch(`${API_BASE}${cleanEndpoint}`, {
+    ...options,
+    headers,
+    credentials: "include",
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new ApiError(
+      data.message || "An error occurred while communicating with the portal server.",
+      res.status,
+      data.details
+    );
+  }
+  return data as T;
+}
+
 export const api = {
   // Auth
   auth: {
@@ -1549,5 +1579,153 @@ export const api = {
       request<{ data: any }>(`/customer-experience/actions/${actionPlanId}/approve`, { method: "POST", body: JSON.stringify(body) }),
     verifyActionOutcome: (actionPlanId: string, body: { metricType?: string; windowDays?: number; verificationNotes?: string }) =>
       request<{ data: any }>(`/customer-experience/actions/${actionPlanId}/verify-outcome`, { method: "POST", body: JSON.stringify(body) }),
+  },
+
+  // Phase 29: Enterprise Customer Portals (Internal Workspace Admin)
+  customerPortals: {
+    list: () => request<{ data: any[] }>("/customer-portals"),
+    get: (portalId: string) => request<{ data: any }>(`/customer-portals/${portalId}`),
+    create: (body: any) => request<{ data: any }>("/customer-portals", { method: "POST", body: JSON.stringify(body) }),
+    update: (portalId: string, body: any) =>
+      request<{ data: any }>(`/customer-portals/${portalId}`, { method: "PATCH", body: JSON.stringify(body) }),
+    verifyDomain: (portalId: string) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/domain/verify`, { method: "POST" }),
+    listAnnouncements: (portalId: string) =>
+      request<{ data: any[] }>(`/customer-portals/${portalId}/announcements`),
+    createAnnouncement: (portalId: string, body: any) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/announcements`, { method: "POST", body: JSON.stringify(body) }),
+    listInvitations: (portalId: string) =>
+      request<{ data: any[] }>(`/customer-portals/${portalId}/invitations`),
+    inviteMember: (portalId: string, body: any) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/invitations`, { method: "POST", body: JSON.stringify(body) }),
+    revokeInvitation: (portalId: string, invitationId: string) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/invitations/${invitationId}/revoke`, { method: "POST" }),
+    listMembers: (portalId: string, customerAccountId?: string) =>
+      request<{ data: any[] }>(
+        `/customer-portals/${portalId}/members${customerAccountId ? "?customerAccountId=" + customerAccountId : ""}`
+      ),
+    updateMember: (portalId: string, membershipId: string, body: any) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/members/${membershipId}`, { method: "PATCH", body: JSON.stringify(body) }),
+    suspendIdentity: (portalId: string, identityId: string) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/identities/${identityId}/suspend`, { method: "POST" }),
+    reactivateIdentity: (portalId: string, identityId: string) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/identities/${identityId}/reactivate`, { method: "POST" }),
+    listShares: (portalId: string, customerAccountId?: string) =>
+      request<{ data: any[] }>(
+        `/customer-portals/${portalId}/resource-shares${customerAccountId ? "?customerAccountId=" + customerAccountId : ""}`
+      ),
+    shareResource: (portalId: string, body: any) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/resource-shares`, { method: "POST", body: JSON.stringify(body) }),
+    revokeShare: (portalId: string, shareId: string) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/resource-shares/${shareId}/revoke`, { method: "POST" }),
+    listRequestForms: (portalId: string) =>
+      request<{ data: any[] }>(`/customer-portals/${portalId}/request-forms`),
+    createRequestForm: (portalId: string, body: any) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/request-forms`, { method: "POST", body: JSON.stringify(body) }),
+    listDocuments: (portalId: string, customerAccountId?: string) =>
+      request<{ data: any[] }>(
+        `/customer-portals/${portalId}/documents${customerAccountId ? "?customerAccountId=" + customerAccountId : ""}`
+      ),
+    uploadDocument: (portalId: string, body: any) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/documents`, { method: "POST", body: JSON.stringify(body) }),
+    listIssueComments: (portalId: string, issueId: string) =>
+      request<{ data: any[] }>(`/customer-portals/${portalId}/issues/${issueId}/comments`),
+    addIssueComment: (portalId: string, issueId: string, body: any) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/issues/${issueId}/comments`, { method: "POST", body: JSON.stringify(body) }),
+    listEmbeds: (portalId: string) => request<{ data: any[] }>(`/customer-portals/${portalId}/embeds`),
+    createEmbed: (portalId: string, body: any) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/embeds`, { method: "POST", body: JSON.stringify(body) }),
+    issueEmbedToken: (portalId: string, body: any) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/embed-tokens`, { method: "POST", body: JSON.stringify(body) }),
+    revokeEmbedToken: (portalId: string, tokenId: string) =>
+      request<{ data: any }>(`/customer-portals/${portalId}/embed-tokens/${tokenId}/revoke`, { method: "POST" }),
+    analytics: (portalId?: string, windowDays = 30) => {
+      const q = new URLSearchParams({
+        ...(portalId ? { portalId } : {}),
+        windowDays: String(windowDays),
+      }).toString();
+      return request<{ data: any }>(`/customer-portal-analytics?${q}`);
+    },
+  },
+
+  // Phase 29: External Customer Portal Runtime Client (Strict flowforge_portal_token Isolation)
+  externalPortal: {
+    getPublicPortal: (slug: string) => portalRequest<{ data: any }>(`/customer-portal/public/${slug}`),
+    acceptInvitation: (body: any) =>
+      portalRequest<{ data: any }>("/external-customers/accept-invitation", { method: "POST", body: JSON.stringify(body) }),
+    login: (body: any) =>
+      portalRequest<{ data: any }>("/external-customers/login", { method: "POST", body: JSON.stringify(body) }),
+    logout: () => portalRequest<{ data: any }>("/external-customers/logout", { method: "POST" }),
+    me: () => portalRequest<{ data: any }>("/external-customers/me"),
+    updateMe: (body: any) =>
+      portalRequest<{ data: any }>("/external-customers/me", { method: "PATCH", body: JSON.stringify(body) }),
+    forgotPassword: (body: any) =>
+      portalRequest<{ data: any }>("/external-customers/forgot-password", { method: "POST", body: JSON.stringify(body) }),
+    resetPassword: (body: any) =>
+      portalRequest<{ data: any }>("/external-customers/reset-password", { method: "POST", body: JSON.stringify(body) }),
+    overview: () => portalRequest<{ data: any }>("/customer-portal/overview"),
+    listRequestForms: () => portalRequest<{ data: any[] }>("/customer-portal/request-forms"),
+    listRequests: () => portalRequest<{ data: any[] }>("/customer-portal/requests"),
+    getRequest: (id: string) => portalRequest<{ data: any }>(`/customer-portal/requests/${id}`),
+    submitRequest: (body: any) =>
+      portalRequest<{ data: any }>("/customer-portal/requests", { method: "POST", body: JSON.stringify(body) }),
+    listTasks: () => portalRequest<{ data: any[] }>("/customer-portal/tasks"),
+    completeTask: (taskId: string, resolutionNotes?: string) =>
+      portalRequest<{ data: any }>(`/customer-portal/tasks/${taskId}/complete`, {
+        method: "POST",
+        body: JSON.stringify({ resolutionNotes }),
+      }),
+    listIssues: (params?: Record<string, string>) => {
+      const clean = Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v !== undefined && v !== ""));
+      const q = new URLSearchParams(clean).toString();
+      return portalRequest<{ data: any[] }>(`/customer-portal/issues${q ? "?" + q : ""}`);
+    },
+    getIssue: (issueId: string) => portalRequest<{ data: any }>(`/customer-portal/issues/${issueId}`),
+    createIssue: (body: any) =>
+      portalRequest<{ data: any }>("/customer-portal/issues", { method: "POST", body: JSON.stringify(body) }),
+    addIssueComment: (issueId: string, body: { body: string; reopen?: boolean }) =>
+      portalRequest<{ data: any }>(`/customer-portal/issues/${issueId}/comments`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    listDocuments: () => portalRequest<{ data: any[] }>("/customer-portal/documents"),
+    uploadDocument: (body: any) =>
+      portalRequest<{ data: any }>("/customer-portal/documents", { method: "POST", body: JSON.stringify(body) }),
+    issueDownloadToken: (documentId: string) =>
+      portalRequest<{ data: any }>(`/customer-portal/documents/${documentId}/download-token`, { method: "POST" }),
+    getFeedbackAndSurveys: () => portalRequest<{ data: any }>("/customer-portal/feedback"),
+    submitFeedback: (body: any) =>
+      portalRequest<{ data: any }>("/customer-portal/feedback", { method: "POST", body: JSON.stringify(body) }),
+    submitSurveyResponse: (deliveryId: string, body: any) =>
+      portalRequest<{ data: any }>(`/customer-portal/surveys/${deliveryId}/respond`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    collaboration: () => portalRequest<{ data: any }>("/customer-portal/collaboration"),
+    addCollaborationComment: (body: any) =>
+      portalRequest<{ data: any }>("/customer-portal/collaboration/comments", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    notifications: () => portalRequest<{ data: any }>("/customer-portal/notifications"),
+    markNotificationRead: (id: string) =>
+      portalRequest<{ data: any }>(`/customer-portal/notifications/${id}/read`, { method: "POST" }),
+    listMembers: () => portalRequest<{ data: any[] }>("/customer-portal/members"),
+    updateMember: (membershipId: string, body: any) =>
+      portalRequest<{ data: any }>(`/customer-portal/members/${membershipId}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    getEmbed: (token: string) => portalRequest<{ data: any }>(`/customer-portal-embeds/${token}`),
+    submitEmbedFeedback: (token: string, body: any) =>
+      portalRequest<{ data: any }>(`/customer-portal-embeds/${token}/submit-feedback`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    submitEmbedRequest: (token: string, body: any) =>
+      portalRequest<{ data: any }>(`/customer-portal-embeds/${token}/submit-request`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
   },
 };

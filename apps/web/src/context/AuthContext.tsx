@@ -56,12 +56,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   useEffect(() => {
+    if (pathname?.startsWith("/portal") || pathname?.startsWith("/surveys/respond")) {
+      setIsLoading(false);
+      return;
+    }
     refreshUser();
-  }, []);
+  }, [pathname]);
 
   useEffect(() => {
     if (!isLoading) {
-      const isPublic = PUBLIC_ROUTES.includes(pathname);
+      const isExternalPortal = pathname?.startsWith("/portal") || pathname?.startsWith("/surveys/respond");
+      const isPublic = PUBLIC_ROUTES.includes(pathname) || isExternalPortal;
       if (!user && !isPublic) {
         router.push("/login");
       } else if (user && (pathname === "/login" || pathname === "/register")) {

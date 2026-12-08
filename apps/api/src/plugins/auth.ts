@@ -75,7 +75,21 @@ export async function authenticateRequest(
     }
 
     // 3. Otherwise verify session token via fastify jwt
-    const decoded = request.server.jwt.verify<{ userId: string; workspaceId: string }>(token);
+    const decoded = request.server.jwt.verify<{ userId?: string; workspaceId?: string; tokenType?: string }>(token);
+    if (decoded.tokenType === "EXTERNAL_PORTAL") {
+      return reply.status(401).send({
+        error: "Unauthorized",
+        message: "External customer portal tokens cannot access internal workspace endpoints.",
+        statusCode: 401,
+      });
+    }
+    if (!decoded.userId) {
+      return reply.status(401).send({
+        error: "Unauthorized",
+        message: "Invalid internal authentication token.",
+        statusCode: 401,
+      });
+    }
 
     // Check if session was revoked
     const isSessionActive = await sessionService.isSessionValid(token);

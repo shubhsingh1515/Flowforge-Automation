@@ -66,6 +66,7 @@ import { customerRoutes } from "./routes/customers.js";
 import { revenueRoutes } from "./routes/revenue.js";
 import { accountPlanningRoutes } from "./routes/accountPlanning.js";
 import { customerExperienceRoutes } from "./routes/customerExperience.js";
+import { customerPortalRoutes } from "./routes/customerPortal.js";
 import { startWorker, stopWorker } from "./worker/worker.js";
 import { startOutboundWebhookWorker, stopOutboundWebhookWorker } from "./worker/outboundWebhookWorker.js";
 import { workflowScheduler } from "./worker/scheduler.js";
@@ -174,27 +175,42 @@ export async function buildServer(options: BuildServerOptions = {}) {
     }
   });
 
-  // CORS
+  // CORS (with dedicated delegator for customer-portal-embeds where authenticateEmbedToken validates allowedOrigins)
   await server.register(cors, {
-    origin: (origin, cb) => {
-      if (config.nodeEnv !== "production") {
-        if (!origin || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1")) {
+    delegator: (req, callback) => {
+      const originCheck = (origin: string | undefined, cb: (err: Error | null, allow: boolean) => void) => {
+        if (config.nodeEnv !== "production") {
+          if (!origin || origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1")) {
+            cb(null, true);
+            return;
+          }
+        }
+        if (origin === config.frontendUrl || origin === config.corsOrigin) {
           cb(null, true);
           return;
         }
-      }
-      if (origin === config.frontendUrl || origin === config.corsOrigin) {
-        cb(null, true);
+        if (!origin) {
+          cb(null, true);
+          return;
+        }
+        cb(new Error("CORS origin not allowed"), false);
+      };
+
+      if (req.url?.startsWith(`${config.apiPrefix}/customer-portal-embeds/`)) {
+        callback(null, {
+          origin: true,
+          credentials: true,
+          methods: ["GET", "POST", "OPTIONS"],
+        });
         return;
       }
-      if (!origin) {
-        cb(null, true);
-        return;
-      }
-      cb(new Error("CORS origin not allowed"), false);
+
+      callback(null, {
+        origin: originCheck,
+        credentials: true,
+        methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+      });
     },
-    credentials: true,
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   });
 
   // Cookies & JWT
@@ -304,6 +320,7 @@ export async function buildServer(options: BuildServerOptions = {}) {
       await api.register(revenueRoutes);
       await api.register(accountPlanningRoutes);
       await api.register(customerExperienceRoutes);
+      await api.register(customerPortalRoutes);
     },
     { prefix: config.apiPrefix }
   );

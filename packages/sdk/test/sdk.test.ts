@@ -1955,4 +1955,84 @@ describe("FlowForge TypeScript SDK Client Suite", () => {
     await client.customerExperience.overview.syncDataProduct();
   });
 
+  it("supports Phase 29 customer portals, invitations, request forms, embeds & external customer endpoints", async () => {
+    const client = new FlowForgeClient({
+      baseUrl: "http://127.0.0.1:4000/api/v1",
+      apiKey: "ffk_test_key",
+    });
+
+    global.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const u = String(url);
+      if (u.includes("/customer-portals/p1/invitations")) {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            success: true,
+            data: { invitation: { id: "inv-1", status: "PENDING" }, inviteToken: "ffp_inv_123" },
+          }),
+        };
+      }
+      if (u.includes("/customer-portals")) {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            success: true,
+            data: { id: "p1", slug: "acme-portal", name: "Acme Client Portal", status: "ACTIVE" },
+          }),
+        };
+      }
+      if (u.includes("/customer-portal/overview")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: { kpis: { totalRequests: 3, openIssues: 1 } },
+          }),
+        };
+      }
+      if (u.includes("/customer-portal/requests")) {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            success: true,
+            data: { request: { id: "req-1", referenceNumber: "REQ-1001" } },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, data: {} }),
+      };
+    });
+
+    const portal = await client.customerPortals.create({
+      name: "Acme Client Portal",
+      slug: "acme-portal",
+    });
+    expect(portal.data.slug).toBe("acme-portal");
+
+    const inv = await client.customerPortals.inviteMember("p1", {
+      customerAccountId: "acc-1",
+      email: "ext@acme.com",
+      role: "CUSTOMER_MEMBER",
+    });
+    expect(inv.data.inviteToken).toBe("ffp_inv_123");
+
+    await client.customerPortals.analytics("p1", 30);
+
+    const extOverview = await client.externalCustomers.overview();
+    expect(extOverview.data.kpis.totalRequests).toBe(3);
+
+    const req = await client.externalCustomers.submitRequest({
+      formId: "frm-1",
+      payload: { summary: "Sync accounts" },
+    });
+    expect(req.data.request.referenceNumber).toBe("REQ-1001");
+  });
+
 });

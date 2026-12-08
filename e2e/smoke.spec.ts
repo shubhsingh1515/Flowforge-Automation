@@ -2045,4 +2045,156 @@ test.describe("FlowForge Automation SaaS — Browser Smoke Suite", () => {
     await expect(page.locator("text=[REDACTED_EMAIL]").first()).toBeVisible({ timeout: 10000 });
   });
 
+  test("55. Phase 29 Enterprise Customer Portal Admin Setup, External Invite Accept & Branded Self-Service Flow", async ({
+    page,
+    browser,
+  }) => {
+    const unique = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    await loginAsDemo(page);
+    const token = await page.evaluate(() => localStorage.getItem("flowforge_token"));
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+
+    // 1. Ensure CustomerAccount & Active Workflow exist in Workspace
+    const accResp = await page.request.post("http://127.0.0.1:4000/api/v1/customers", {
+      headers,
+      data: {
+        name: `Portal Client ${unique}`,
+        slug: `portal-client-${unique}`,
+        tier: "ENTERPRISE",
+        lifecycleState: "ACTIVE",
+      },
+    });
+    expect(accResp.status()).toBe(201);
+    const accountId = (await accResp.json()).data.id;
+
+    const wfResp = await page.request.post("http://127.0.0.1:4000/api/v1/workflows", {
+      headers,
+      data: { name: `Portal Self-Service Workflow ${unique}` },
+    });
+    expect(wfResp.status()).toBe(201);
+    const wfJson = await wfResp.json();
+    const workflowId = wfJson.workflow?.id || wfJson.data?.id;
+    expect(workflowId).toBeTruthy();
+
+    // 2. Navigate to Portal Admin UI & Create Branded Portal
+    await page.goto("/settings/customer-portals");
+    await page.waitForLoadState("networkidle");
+    await page.getByRole("button", { name: /Create Customer Portal/i }).first().click();
+    const portalSlug = `e2e-hub-${unique}`;
+    await page.locator('input[placeholder="Acme Customer Support & Onboarding"]').fill(`E2E Portal ${unique}`);
+    await page.locator('input[placeholder="acme-support"]').fill(portalSlug);
+    await page.getByRole("button", { name: /^Create Portal$/i }).click();
+    await expect(page.locator(`text=E2E Portal ${unique}`)).toBeVisible({ timeout: 10000 });
+
+    // 3. Configure Request Form & Invite External Customer via Admin API/UI
+    const portalsList = await (await page.request.get("http://127.0.0.1:4000/api/v1/customer-portals", { headers })).json();
+    const createdPortal = portalsList.data.find((p: any) => p.slug === portalSlug);
+    expect(createdPortal).toBeTruthy();
+
+    await page.goto(`/settings/customer-portals/${createdPortal.id}`);
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator(`text=${createdPortal.name}`).first()).toBeVisible({ timeout: 10000 });
+
+    const formRes = await page.request.post(`http://127.0.0.1:4000/api/v1/customer-portals/${createdPortal.id}/request-forms`, {
+      headers,
+      data: {
+        workflowId,
+        name: "Report Export Request",
+        slug: `export-req-${unique}`,
+        title: "Automated Customer Report Request",
+        fieldsJson: [
+          { key: "summary", label: "Request Summary", type: "TEXT", required: true },
+        ],
+        publish: true,
+      },
+    });
+    expect(formRes.status()).toBe(201);
+
+    const invRes = await page.request.post(`http://127.0.0.1:4000/api/v1/customer-portals/${createdPortal.id}/invitations`, {
+      headers,
+      data: {
+        customerAccountId: accountId,
+        email: `ext.${unique}@client.example.com`,
+        name: "Sam Client",
+        role: "CUSTOMER_ADMIN",
+      },
+    });
+    expect(invRes.status()).toBe(201);
+    const inviteToken = (await invRes.json()).data.inviteToken;
+
+    // 4. Open clean External Customer browser context (zero internal auth)
+    const extContext = await browser.newContext({ baseURL: "http://127.0.0.1:3000" });
+    const extPage = await extContext.newPage();
+    await extPage.goto(`/portal/accept-invitation?token=${inviteToken}`);
+    await extPage.waitForLoadState("networkidle");
+    await extPage.locator('input[placeholder="Alex Customer"]').fill("Sam Client");
+    await extPage.locator('input[placeholder="Minimum 8 characters"]').fill("ClientPass123!");
+    await extPage.getByRole("button", { name: /Complete Setup & Enter Portal/i }).click();
+
+    await extPage.waitForURL("**/portal/dashboard", { timeout: 15000 });
+    await expect(extPage.locator("main").getByText("Workflow Requests").first()).toBeVisible({ timeout: 10000 });
+    // Strict boundary check: Internal admin links must NOT appear in External Portal
+    await expect(extPage.locator("text=Enterprise Governance")).toHaveCount(0);
+
+    // 5. Submit self-service workflow request & inspect safe execution status
+    await extPage.goto("/portal/requests");
+    await extPage.waitForLoadState("networkidle");
+    await extPage.locator("main form input").first().fill("Monthly usage summary sync");
+    await extPage.locator("main form button[type='submit']").click();
+    await expect(extPage.locator("text=submitted safely!").first()).toBeVisible({ timeout: 10000 });
+
+    // 6. Submit Portal Experience Feedback
+    await extPage.goto("/portal/surveys");
+    await extPage.waitForLoadState("networkidle");
+    await extPage.locator("textarea").first().fill("Very clean client self-service portal.");
+    await extPage.getByRole("button", { name: "Submit Feedback" }).click();
+    await expect(extPage.locator("text=Thank you! Your feedback has been recorded")).toBeVisible({ timeout: 10000 });
+
+    await extContext.close();
+  });
+
+  test("56. Phase 29 External Customer Portal Issues Master-Detail & Signed Embed Widget", async ({ page }) => {
+    const unique = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+    await loginAsDemo(page);
+    const token = await page.evaluate(() => localStorage.getItem("flowforge_token"));
+    const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+
+    const accResp = await page.request.post("http://127.0.0.1:4000/api/v1/customers", {
+      headers,
+      data: { name: `Embed Client ${unique}`, slug: `embed-client-${unique}`, lifecycleState: "ACTIVE" },
+    });
+    const accountId = (await accResp.json()).data.id;
+
+    const pResp = await page.request.post("http://127.0.0.1:4000/api/v1/customer-portals", {
+      headers,
+      data: { name: `Embed Hub ${unique}`, slug: `embed-hub-${unique}` },
+    });
+    const portalId = (await pResp.json()).data.id;
+
+    // Seed Embed Config & Token
+    const embCfg = await (
+      await page.request.post(`http://127.0.0.1:4000/api/v1/customer-portals/${portalId}/embeds`, {
+        headers,
+        data: {
+          name: "CSAT Embed",
+          widgetType: "FEEDBACK_FORM",
+          allowedOrigins: ["http://127.0.0.1:3000", "http://localhost:3000"],
+        },
+      })
+    ).json();
+    const tokRes = await (
+      await page.request.post(`http://127.0.0.1:4000/api/v1/customer-portals/${portalId}/embed-tokens`, {
+        headers,
+        data: { embedConfigId: embCfg.data.id, customerAccountId: accountId },
+      })
+    ).json();
+
+    await page.goto(`/portal/embed/${tokRes.data.embedToken}`);
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator(`text=Embed Hub ${unique}`).first()).toBeVisible({ timeout: 10000 });
+    await page.locator("textarea").first().fill("Embedded CSAT submission from partner app.");
+    await page.getByRole("button", { name: "Submit Feedback" }).click();
+    await expect(page.locator("text=Submission Received")).toBeVisible({ timeout: 10000 });
+  });
+
 });
